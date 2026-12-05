@@ -81,3 +81,15 @@ higher and the gap stayed the same.
 
 **For a decision:** Top 5 revenue is cut pro-rata on the sale line (`line_total × kept share`), not taken from
 the return lines' own amounts. The two agree unless a return was priced differently from the sale line.
+
+## Live — 5 Dec 2026 ~14:30 UTC (7:30 PM PKT), prod `ffa571bf`
+
+- Owner's word ("han kardo deploy"); origin == HEAD checked before `bash deploy.sh`, exit 0
+  (log `/root/deploy-dashboard-cash-returns-2026-12-05-1430.log`), 13 tenants ok, 0 skipped.
+- Permissions: 14 snapshots (master + 13 tenants) before = after, 0 lost, 0 gained. Smoke 13/13 the same (`tb_diff=0`,
+  `neg_on_disallowed=0`, `department_negative=0`). Chart of accounts identical on all 13. Log ERRORs today 22 → 22
+  (all the known tenant `jobs` table insert, see open items).
+- Proof on the live dashboard (controller + Blade rendered as each Owner, read-only, probe removed): the restaurant
+  tenant from the finding had 4 returned / partly returned bills on business day 5 Dec and 2,810 handed back in cash —
+  Cash tile **3,41,847.50 = Today's Sales 3,41,847.50**. Three other live tenants render 200-equivalent with no return
+  today (tile unchanged by design).
