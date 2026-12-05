@@ -210,10 +210,57 @@ class SalesReportService
         $sc       = (float) (clone $q)->sum('service_charge_amount');
         $tips     = (float) (clone $q)->sum('tip_amount');
 
-        // Returns are allocated by BUSINESS day — the order's day the return reverses — exactly as
-        // the engine does, so a refund punched after midnight on a still-open shift stays on that
-        // shift's day. Calendar return_date is only the fallback for un-backfilled legacy rows.
+        $returns = (float) $this->todayReturnsQuery($branchId, $scopeUser)->sum('grand_total');
+
+        $net = round($billed - $returns, 2);
+
+        return [
+            'order_count'           => $count,
+            'gross_sales'           => $gross,
+            'total_discount'        => $discount,
+            'total_tax'             => $tax,
+            'total_service_charge'  => $sc,
+            'total_tips'            => $tips,
+            'billed'                => $billed,
+            'returns_amount'        => $returns,
+            'net_sales'             => $net,
+            'avg_order_value'       => $count > 0 ? round($net / $count, 2) : 0,
+        ];
+    }
+
+    /**
+     * DASHBOARD-CASH-RETURNS-1 — the money handed back today, split the way the Cash and Card tiles
+     * split the money taken: `cash`, and `card` (card + bank transfer). An `other` refund belongs to
+     * neither tile, exactly like an `other` payment.
+     *
+     * Same window as todayStats() — it is the same query — so the cash/card split can never use a
+     * different day, branch or scope than the Today's Sales tile above it. `refund_amount` is the
+     * money that actually left, as the report engine's cash refunds read it.
+     *
+     * @return array{cash: float, card: float}
+     */
+    public function todayRefundsByMethod(?int $branchId = null, ?\App\Models\Tenant\User $scopeUser = null): array
+    {
+        $q = $this->todayReturnsQuery($branchId, $scopeUser);
+
+        return [
+            'cash' => round((float) (clone $q)->where('refund_method', 'cash')->sum('refund_amount'), 2),
+            'card' => round((float) (clone $q)->whereIn('refund_method', ['card', 'bank_transfer'])->sum('refund_amount'), 2),
+        ];
+    }
+
+    /**
+     * Posted returns on the current business day — the one window the dashboard's money figures share.
+     *
+     * Returns are allocated by BUSINESS day — the order's day the return reverses — exactly as
+     * the engine does, so a refund punched after midnight on a still-open shift stays on that
+     * shift's day. Calendar return_date is only the fallback for un-backfilled legacy rows.
+     */
+    private function todayReturnsQuery(?int $branchId, ?\App\Models\Tenant\User $scopeUser)
+    {
+        $scope = app(\App\Services\Security\UserDataScope::class);
         $clock = app(\App\Support\TenantClock::class);
+
         $returnQuery = SalesReturn::query()
             ->where('status', 'posted')
             ->when($branchId, fn ($q, $v) => $q->where('branch_id', $v));
@@ -236,22 +283,7 @@ class SalesReportService
             });
         }
 
-        $returns = (float) $returnQuery->sum('grand_total');
-
-        $net = round($billed - $returns, 2);
-
-        return [
-            'order_count'           => $count,
-            'gross_sales'           => $gross,
-            'total_discount'        => $discount,
-            'total_tax'             => $tax,
-            'total_service_charge'  => $sc,
-            'total_tips'            => $tips,
-            'billed'                => $billed,
-            'returns_amount'        => $returns,
-            'net_sales'             => $net,
-            'avg_order_value'       => $count > 0 ? round($net / $count, 2) : 0,
-        ];
+        return $returnQuery;
     }
 
     /**

@@ -118,24 +118,26 @@ class DashboardController extends Controller
             });
         };
 
-        // Cash vs card today (split from payment methods)
-        $cashToday = $applyToday(\App\Models\Tenant\SalePayment::query()
+        // Cash vs card today (split from payment methods).
+        // DASHBOARD-CASH-RETURNS-1: the same bills the Today's Sales tile counts (paid + partially
+        // returned + returned), minus the money handed back today by the same method. These tiles
+        // used to count `paid` only, so ONE returned item took the WHOLE bill out of the tile
+        // instead of just the refund (3 Dec, live: Cash 5,84,784 where 5,87,174 was kept).
+        $paymentsToday = fn () => $applyToday(\App\Models\Tenant\SalePayment::query()
             ->join('sales_orders', 'sale_payments.sales_order_id', '=', 'sales_orders.id')
             ->join('payment_methods', 'sale_payments.payment_method_id', '=', 'payment_methods.id')
-            ->where('sales_orders.status', 'paid')
+            ->whereIn('sales_orders.status', \App\Services\Reports\SalesReportEngine::POPULATION)
             ->when($selectedBranch, fn ($q) => $q->where('sales_orders.branch_id', $selectedBranch))
-            ->tap(fn ($q) => $scope->applyToSales($q, $scopeUser, 'sales_orders')))
-            ->where('payment_methods.method_type', 'cash')
-            ->sum('sale_payments.amount');
+            ->tap(fn ($q) => $scope->applyToSales($q, $scopeUser, 'sales_orders')));
+        $refundsToday = $salesService->todayRefundsByMethod($selectedBranch, $scopeUser);
 
-        $cardToday = $applyToday(\App\Models\Tenant\SalePayment::query()
-            ->join('sales_orders', 'sale_payments.sales_order_id', '=', 'sales_orders.id')
-            ->join('payment_methods', 'sale_payments.payment_method_id', '=', 'payment_methods.id')
-            ->where('sales_orders.status', 'paid')
-            ->when($selectedBranch, fn ($q) => $q->where('sales_orders.branch_id', $selectedBranch))
-            ->tap(fn ($q) => $scope->applyToSales($q, $scopeUser, 'sales_orders')))
+        $cashToday = round((float) $paymentsToday()
+            ->where('payment_methods.method_type', 'cash')
+            ->sum('sale_payments.amount') - $refundsToday['cash'], 2);
+
+        $cardToday = round((float) $paymentsToday()
             ->whereIn('payment_methods.method_type', ['card', 'bank_transfer'])
-            ->sum('sale_payments.amount');
+            ->sum('sale_payments.amount') - $refundsToday['card'], 2);
 
         // Open shifts (scoped to the operator's terminals, when he is terminal-restricted).
         $openShifts = Shift::where('status', 'open')
@@ -190,16 +192,22 @@ class DashboardController extends Controller
         // would mean rendered-then-dropped rather than never fetched.
         $maySeeDetails = (bool) auth('tenant')->user()?->can('tenant.dashboard.details');
 
-        // Top 5 products today
+        // Top 5 products today.
+        // DASHBOARD-CASH-RETURNS-1: same bills as the tiles; each line counts only what the customer
+        // KEPT — quantity and revenue scaled by (1 − returned / sold). A partly returned bill used to
+        // vanish from this card entirely; a fully returned line now counts nothing, and a product
+        // that nets to nothing drops off the list.
+        $kept = '(1 - LEAST(COALESCE(sales_order_lines.returned_quantity, 0), sales_order_lines.quantity) / NULLIF(sales_order_lines.quantity, 0))';
         $topProducts = collect();
         if ($maySeeDetails) {
             $topProducts = $applyToday(SalesOrderLine::query()
                 ->join('sales_orders', 'sales_order_lines.sales_order_id', '=', 'sales_orders.id')
-                ->where('sales_orders.status', 'paid')
+                ->whereIn('sales_orders.status', \App\Services\Reports\SalesReportEngine::POPULATION)
                 ->when($selectedBranch, fn ($q) => $q->where('sales_orders.branch_id', $selectedBranch))
                 ->tap(fn ($q) => $scope->applyToSales($q, $scopeUser, 'sales_orders')))
-                ->selectRaw('sales_order_lines.product_name, SUM(COALESCE(sales_order_lines.base_quantity, sales_order_lines.quantity)) as qty_sold, SUM(sales_order_lines.line_total) as revenue')
+                ->selectRaw("sales_order_lines.product_name, SUM(COALESCE(sales_order_lines.base_quantity, sales_order_lines.quantity) * COALESCE($kept, 0)) as qty_sold, SUM(sales_order_lines.line_total * COALESCE($kept, 0)) as revenue")
                 ->groupBy('sales_order_lines.product_name')
+                ->havingRaw('qty_sold > 0')
                 ->orderByDesc('qty_sold')
                 ->limit(5)
                 ->get();
