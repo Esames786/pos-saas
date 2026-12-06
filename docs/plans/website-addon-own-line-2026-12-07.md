@@ -50,7 +50,9 @@ real orders, deploy only after his yes.
   red; S5 row not indented → red. S2 "free choice split too" needs BOTH guards broken (the early `$paid` filter
   and the per-modifier check) — then red; either one alone is covered by the other.
 - Related regression: 62 classes / 414 tests / 3,298 assertions green (printing, KOT, online ordering, POS,
-  receipt, shift, reports). After the indent change: receipt / print classes re-run — see below.
+  receipt, shift, reports). After the indent change: 10 receipt / print / KOT classes re-run — 55 tests / 704
+  assertions green; after the comment clean-up, the new class + the two classes that render the modifier form —
+  24 tests / 452 assertions green.
 
 ## Deploy, then data (owner's yes needed)
 
