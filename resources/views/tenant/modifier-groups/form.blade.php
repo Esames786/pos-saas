@@ -134,6 +134,12 @@
                             <div class="mt-1 text-muted">
                                 Example: &nbsp;Extra Cheese → +100, deduct 1 Cheese Slice &nbsp;·&nbsp; Extra Patty → +250, deduct 1 Beef Patty &nbsp;·&nbsp; No Onion → 0, no stock.
                             </div>
+                            {{-- WEBSITE-ADDON-OWN-LINE-1 --}}
+                            <div class="mt-1">
+                                <strong>Website:</strong> a paid option with a <strong>Linked Product</strong> comes into the order as that product, on its own line — like the cashier rings it.
+                                Example: Extra Sauce +100 linked to the item <em>Sauce</em> → bill: Sauce 2 × 100.
+                                <div class="text-muted" dir="rtl" lang="ur">ویب سائٹ: پیسے والا آپشن اگر کسی پروڈکٹ سے جڑا ہو تو آرڈر میں وہ پروڈکٹ اپنی الگ لائن بن کر آتا ہے، جیسے کیشیئر ڈالتا ہے۔</div>
+                            </div>
                         </div>
                         <div class="table-responsive">
                             <table class="table align-middle mb-0" id="modifier-options-table">

@@ -960,11 +960,20 @@ class EscPosPayloadService
         // Measure the numeric columns against the WHOLE table first (short money — no forced .00),
         // so whole-rupee prices shrink the numbers and hand the freed width to the item name.
         $printable = $sale->lines->filter(fn ($l) => ($l->line_kind ?? 'standard') !== 'component');
-        $measure = $printable->map(fn ($l) => [
-            $this->quantity((float) $l->quantity),
-            $this->money((float) $l->unit_price),
-            $this->money((float) $l->line_total),
-        ])->all();
+        // WEBSITE-ADDON-OWN-LINE-1: a paid add-on is its own row (qty · rate · amount); the item row keeps its own price.
+        // Keyed by the line OBJECT, not its id — a preview builds lines in memory that have no id yet.
+        $split = [];
+        foreach ($printable as $l) {
+            $split[spl_object_id($l)] = \App\Support\ReceiptAddonRows::forLine($l);
+        }
+        $measure = [];
+        foreach ($printable as $l) {
+            $parts = $split[spl_object_id($l)];
+            $measure[] = [$this->quantity((float) $l->quantity), $this->money($parts['rate']), $this->money($parts['amount'])];
+            foreach ($parts['rows'] as $row) {
+                $measure[] = [$this->quantity($row['qty']), $this->money($row['rate']), $this->money($row['amount'])];
+            }
+        }
         [$nameW, $qtyW, $rateW, $amountW] = $this->receiptColumnWidths($measure, $w, $dividers);
 
         $out .= str_repeat('-', 42) . "\n";
@@ -979,11 +988,12 @@ class EscPosPayloadService
 
             // Item row in columns: description (wraps) | qty | unit rate | line amount. The numbers
             // keep their own columns, so a long name never collides with them.
+            $parts = $split[spl_object_id($line)];
             $out .= $this->sized($this->itemColumns(
                 (string) ($line->product_name ?? ''),
                 $this->quantity((float) $line->quantity),
-                $this->money((float) $line->unit_price),
-                $this->money((float) $line->line_total),
+                $this->money($parts['rate']),
+                $this->money($parts['amount']),
                 $nameW, $qtyW, $rateW, $amountW, $dividers
             ), $rowTall);
 
@@ -1003,15 +1013,26 @@ class EscPosPayloadService
                 $out .= "  * {$line->kitchen_note}\n";
             }
 
-            // Modifiers and combo components sit UNDER the item as name-only sub-rows (no price
-            // columns — a modifier's delta rides in the parent's amount, a component has no price).
-            foreach ($this->lineModifiers($line) as $modifier) {
+            // Free choices (and price cuts) sit UNDER the item as name-only sub-rows; a component has no price.
+            foreach ($parts['labels'] as $modifier) {
                 $label = '  + ' . $modifier['name'];
                 $delta = (float) ($modifier['price_delta'] ?? 0);
                 if ($delta !== 0.0) {
                     $label .= ' (' . ($delta > 0 ? '+' : '') . number_format($delta, 2) . ')';
                 }
                 $out .= $this->sized($label . "\n", $rowTall);
+            }
+            // WEBSITE-ADDON-OWN-LINE-1: a PAID add-on is its own row — how many, at what, for how much — so the
+            // packer reads "2 sauces", not a "+100" folded into the rice's rate.
+            foreach ($parts['rows'] as $row) {
+                // Indented two spaces like the free-choice labels above, so the row reads as part of its item.
+                $out .= $this->sized($this->itemColumns(
+                    '+ ' . $row['name'],
+                    $this->quantity($row['qty']),
+                    $this->money($row['rate']),
+                    $this->money($row['amount']),
+                    $nameW, $qtyW, $rateW, $amountW, $dividers, '  '
+                ), $rowTall);
             }
 
             // COMBO-RECEIPT-NAME-ONLY: a deal prints its NAME + price only — its component breakdown
@@ -1445,12 +1466,15 @@ class EscPosPayloadService
      * caller measures the whole table's qty/rate/amount first and hands the widths here, so every
      * row lines up and the name column claims all the width the (now shorter) numbers don't use.
      */
-    private function itemColumns(string $name, string $qty, string $rate, string $amount, int $nameW, int $qtyW, int $rateW, int $amountW, bool $dividers = false): string
+    private function itemColumns(string $name, string $qty, string $rate, string $amount, int $nameW, int $qtyW, int $rateW, int $amountW, bool $dividers = false, string $indent = ''): string
     {
         // A `|` between columns when the layout asks for divider lines, otherwise a single space —
         // the widths were measured for the matching gap by receiptColumnWidths().
+        // $indent (an add-on row under its item) is kept on the name and on every wrapped line; the
+        // name is trimmed, so a leading space passed in $name would be lost.
         $sep = $dividers ? ' | ' : ' ';
-        $lines = explode("\n", wordwrap(trim($name), max($nameW, 6), "\n", true));
+        $lines = explode("\n", wordwrap(trim($name), max($nameW - strlen($indent), 6), "\n", true));
+        $lines = array_map(fn ($l) => $indent . $l, $lines);
         $head = array_shift($lines);
 
         $row = $this->mbStrPad($head, $nameW) . $sep
