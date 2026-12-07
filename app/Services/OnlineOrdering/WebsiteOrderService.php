@@ -7,6 +7,7 @@ use App\Models\Tenant\Combo;
 use App\Models\Tenant\CustomerAddress;
 use App\Models\Tenant\DeliveryChannel;
 use App\Models\Tenant\DeliveryZone;
+use App\Models\Tenant\Modifier;
 use App\Models\Tenant\PaymentMethod;
 use App\Models\Tenant\Product;
 use App\Models\Tenant\SalesOrder;
@@ -256,6 +257,8 @@ class WebsiteOrderService
             }
             $qty = max(1, min(50, (int) $cl['qty']));
             $modifiers = $this->resolveAddons($o, array_map('intval', $cl['addons'] ?? []));
+            // WEBSITE-ADDON-OWN-LINE-1: a paid add-on tied to a POS item is sold AS that item, on its own line.
+            [$modifiers, $ownLines] = $this->addonsAsOwnLines($modifiers, $qty);
             $unit = $o['price'] + array_sum(array_column($modifiers, 'price_delta'));
             if (! empty($cl['note'])) {
                 $notes[] = ['item' => $o['card'].($o['label'] ? ' ('.$o['label'].')' : ''), 'note' => Str::limit(trim((string) $cl['note']), 200, '')];
@@ -284,6 +287,8 @@ class WebsiteOrderService
                     'product_id' => (int) $product->id, 'product_name' => $product->name, 'unit_code' => $product->unit?->code,
                     'quantity' => $qty, 'unit_price' => $unit, 'modifiers' => $modifiers];
             }
+            // Right under the item it was bought with (after a deal's components) — the cashier's order of lines.
+            array_push($lines, ...$ownLines);
         }
 
         if ($gone !== []) {
@@ -294,6 +299,48 @@ class WebsiteOrderService
         }
 
         return [$lines, $notes];
+    }
+
+    /**
+     * WEBSITE-ADDON-OWN-LINE-1 (a restaurant tenant, 6 Dec 2026): at the counter the cashier sells sauce as its OWN item —
+     * "Singaporean Sauce 2 × 100" under the rice — but the website folded "Extra Sauce +100" into the rice's rate, so
+     * the bill read "Singaporean Rice 2 × 700" and the dispatcher couldn't tell 1 sauce from 2. The owner: "dono same
+     * rakho". So a PAID add-on whose option is tied to a POS item (Modifier group → option → "Linked Product") leaves
+     * the item and becomes that POS item's own line: qty = the item's qty, rate = the add-on price the customer saw.
+     * Bill, KOT (the item's own category printer), reports and stock then read exactly as the counter's sale.
+     *
+     * Untouched: a FREE choice (Pepsi, a steak's side) stays on the item — it is a choice, not a sale; an add-on with no
+     * POS item stays on the item (the bill still gives it its own row — ReceiptAddonRows); a tie to an inactive or
+     * deleted item falls back to the item, never a lost line. The POS itself is not touched.
+     *
+     * @param  list<array{modifier_group_id: int, modifier_group_name: string, modifier_id: int, name: string, price_delta: float}>  $modifiers
+     * @return array{0: list<array>, 1: list<array>}  [modifiers that stay on the item, own lines]
+     */
+    private function addonsAsOwnLines(array $modifiers, int $qty): array
+    {
+        $paid = array_filter($modifiers, fn ($m) => (float) $m['price_delta'] > 0);
+        if ($paid === []) {
+            return [$modifiers, []];
+        }
+        $links = Modifier::whereIn('id', array_column($paid, 'modifier_id'))->whereNotNull('linked_product_id')->pluck('linked_product_id', 'id');
+        $items = $links->isEmpty() ? collect()
+            : Product::with('unit')->whereIn('id', $links->values()->all())->where('status', 'active')->get()->keyBy('id');
+
+        $keep = [];
+        $own = [];
+        foreach ($modifiers as $m) {
+            $item = (float) $m['price_delta'] > 0 ? $items->get((int) ($links[$m['modifier_id']] ?? 0)) : null;
+            if (! $item) {
+                $keep[] = $m;
+
+                continue;
+            }
+            $own[] = ['key' => null, 'parent' => null, 'line_kind' => 'standard', 'combo_id' => null,
+                'product_id' => (int) $item->id, 'product_name' => $item->name, 'unit_code' => $item->unit?->code,
+                'quantity' => $qty, 'unit_price' => (float) $m['price_delta'], 'modifiers' => []];
+        }
+
+        return [$keep, $own];
     }
 
     /**

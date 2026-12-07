@@ -89,6 +89,8 @@
         /* A dashed rule under every item row, so each item reads as its own box — matches the
            separator the thermal receipt now prints after each item. */
         tbody.grow td { border-bottom: 1px dashed #999; padding: 3px 0; }
+        /* WEBSITE-ADDON-OWN-LINE-1: an item and its paid add-on rows read as ONE box — the rule only after the last. */
+        tbody.grow tr.has-addon td { border-bottom: none; }
         .totals td:first-child { width: 60%; text-align: right; padding-right: 4px; }
         .totals td:last-child  { width: 40%; text-align: right; white-space: nowrap; }
         /* What the customer reads — items and money — at the paper's scale. em, so the header
@@ -220,7 +222,11 @@
     <tbody class="grow items">
         @foreach($salesOrder->lines as $line)
         @if(($line->line_kind ?? 'standard') === 'component') @continue @endif
-        <tr>
+        @php
+            // WEBSITE-ADDON-OWN-LINE-1: a paid add-on is its own row (qty · rate · amount), same rule as the thermal bill.
+            $addonParts = \App\Support\ReceiptAddonRows::forLine($line);
+        @endphp
+        <tr{!! $addonParts['rows'] !== [] ? ' class="has-addon"' : '' !!}>
             <td class="item-name">
                 @if($show('show_item_codes') && $line->product?->barcode)
                     <small>{{ $line->product->barcode }}</small><br>
@@ -238,10 +244,8 @@
                 @if($packLine)
                     <br><small>&nbsp;{{ $packLine }}</small>
                 @endif
-                @foreach(($line->modifiers ?? []) as $modifier)
-                    @if(!empty($modifier['name']))
-                        <br><small>&nbsp;+ {{ $modifier['name'] }}@if((float) ($modifier['price_delta'] ?? 0) !== 0.0) ({{ (float) $modifier['price_delta'] > 0 ? '+' : '' }}{{ number_format((float) $modifier['price_delta'], 2) }})@endif</small>
-                    @endif
+                @foreach($addonParts['labels'] as $modifier)
+                    <br><small>&nbsp;+ {{ $modifier['name'] }}@if((float) ($modifier['price_delta'] ?? 0) !== 0.0) ({{ (float) $modifier['price_delta'] > 0 ? '+' : '' }}{{ number_format((float) $modifier['price_delta'], 2) }})@endif</small>
                 @endforeach
                 @if($line->kitchen_note)
                     <br><small>&nbsp;* {{ $line->kitchen_note }}</small>
@@ -255,9 +259,17 @@
                 @endif
             </td>
             <td class="item-qty">{{ rtrim(rtrim(number_format((float) $line->quantity, 3, '.', ''), '0'), '.') }}{{ $unitSuffix($line->unit_code) }}</td>
-            <td class="item-rate">{{ $money($line->unit_price) }}</td>
-            <td class="item-total">{{ $money($line->line_total) }}</td>
+            <td class="item-rate">{{ $money($addonParts['rate']) }}</td>
+            <td class="item-total">{{ $money($addonParts['amount']) }}</td>
         </tr>
+        @foreach($addonParts['rows'] as $addonRow)
+        <tr @class(['addon-row', 'has-addon' => ! $loop->last])>
+            <td class="item-name">&nbsp;+ {{ $addonRow['name'] }}</td>
+            <td class="item-qty">{{ rtrim(rtrim(number_format((float) $addonRow['qty'], 3, '.', ''), '0'), '.') }}</td>
+            <td class="item-rate">{{ $money($addonRow['rate']) }}</td>
+            <td class="item-total">{{ $money($addonRow['amount']) }}</td>
+        </tr>
+        @endforeach
         @endforeach
     </tbody>
 </table>
