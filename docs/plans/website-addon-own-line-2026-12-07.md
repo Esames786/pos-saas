@@ -63,3 +63,21 @@ real orders, deploy only after his yes.
 3. Add Fries / Extra Cheese / Extra Fries / Vegetable Rice have no POS item → bill row only; the client can tie
    them later from the Modifier screen.
 4. Live proof: the first website sauce order after the tie — its lines, bill and KOT.
+
+## Live — 7 Dec 2026 ~08:38 UTC (1:38 PM PKT), prod `1c92352f`
+
+- Owner's word after seeing the design ("teekh hai kardo deploy"); origin == HEAD checked before `bash deploy.sh`, exit 0
+  (log `/root/deploy-website-addon-own-line-2026-12-07-0838.log`), 13 tenants ok, 0 skipped.
+- Permissions: 14 snapshots (master + 13 tenants) before = after, 0 lost, 0 gained. Smoke 13/13 the same (`tb_diff=0`,
+  `neg_on_disallowed=0`, `department_negative=0`). Chart of accounts identical on all 13. Log ERRORs today 17 → 17 (all
+  the known tenant `jobs` table insert, see open items).
+- Data (08:39:55 UTC, the restaurant tenant only): the 4 website add-on rows saved to the laptop first (session
+  scratchpad `kf_modifier_tie_backup_20261207.json`, sha256 `361aa763…6665`), checks passed (name, active, same price,
+  `consume_stock=0`, group channel = website), then `linked_product_id` set: Extra Sauce → Singaporean Sauce, Extra
+  Chicken Piece → Extra Chicken Pcs, Dinner Roll → Dinner Roll, Sizzling → Sizzling Charge. `consume_stock` stays 0;
+  all four groups are website-only, so the POS screen is not touched.
+- Proof on the live code (read-only: the deployed `resolveLines` on pretend carts of 2, nothing saved): rice 2 × 600 +
+  **Singaporean Sauce 2 × 100** (1,400); biryani 2 × 250 + **Extra Chicken Pcs 2 × 200**; 2 Pcs chicken 2 × 650 +
+  **Dinner Roll 2 × 80**; shashlik deal + its 2 components + **Sizzling Charge 2 × 200** after them; burger with the
+  untied Add Fries stays one line 2 × 800 with "Add Fries +150" (bill row only). Totals equal the old ones.
+- Still to see: the first real website order with one of the four add-ons — its lines, bill and KOT.
