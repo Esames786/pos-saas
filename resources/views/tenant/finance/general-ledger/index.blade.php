@@ -2,6 +2,30 @@
 
 @section('title', 'General Ledger')
 
+{{-- GL-REVERSAL-COLOUR-1 (8 Dec): strong colours, a thick bar on the left and a badge,
+     so the row still reads on a black and white print. --}}
+@push('styles')
+<style>
+    .gl-table tr.gl-reversal > td { background-color: #fecaca !important; color: #7f1d1d !important; }
+    .gl-table tr.gl-reversed > td { color: #78350f !important; }
+    .gl-table tr.gl-reversal > td .text-muted { color: #991b1b !important; }
+    .gl-table tr.gl-reversed > td .text-muted { color: #92400e !important; }
+    .gl-table tr.gl-reversal > td:first-child { border-left: 6px solid #dc2626; }
+    .gl-table tr.gl-reversal > td.gl-amt { color: #b91c1c !important; font-weight: 700; }
+    .gl-table tr.gl-reversed > td { background-color: #fde68a !important; }
+    .gl-table tr.gl-reversed > td:first-child { border-left: 6px solid #d97706; }
+    .gl-table tr.gl-reversed > td.gl-amt { color: #92400e !important; font-weight: 700; }
+    .gl-table tr.gl-reversal > td, .gl-table tr.gl-reversed > td,
+    .gl-legend, .gl-swatch, .gl-badge-amber { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .gl-legend { background: #f9fafb; font-size: 13px; }
+    .gl-swatch { display: inline-block; width: 28px; height: 18px; border-radius: 3px; flex: 0 0 auto; margin-top: 2px; }
+    .gl-swatch-reversal { background: #fecaca; border-left: 6px solid #dc2626; }
+    .gl-swatch-reversed { background: #fde68a; border-left: 6px solid #d97706; }
+    .gl-text-amber { color: #92400e; }
+    .gl-badge-amber { background-color: #d97706; color: #fff; }
+</style>
+@endpush
+
 @section('content')
 
 @if($eventNotFound ?? false)
@@ -79,8 +103,46 @@
                     account to see all entries, or use the CSV export which includes all matching rows.
                 </div>
                 @endif
+                {{-- GL-REVERSAL-COLOUR-1 (8 Dec) — malik: reversal ki satrein baqi satron jaisi
+                     lagti thin. Ab laal = ulti (cancel karne wali) entry, peeli = asal entry jo
+                     cancel ho chuki. Rangon ka matlab upar hi likha hai, aur ginti bhi. --}}
+                @php
+                    $reversalCount = 0;
+                    $reversedCount = 0;
+                    foreach ($lines as $glLine) {
+                        if ($glLine->journalEntry?->is_reversal) {
+                            $reversalCount++;
+                        } elseif (isset($reversedIds[$glLine->journal_entry_id])) {
+                            $reversedCount++;
+                        }
+                    }
+                @endphp
+                <div class="gl-legend d-flex flex-wrap align-items-start gap-3 px-3 py-2 border-bottom" id="gl-legend">
+                    <div class="d-flex align-items-start gap-2">
+                        <span class="gl-swatch gl-swatch-reversal" aria-hidden="true"></span>
+                        <div>
+                            <strong class="text-danger">Red row = Reversal</strong> — the entry that cancels a wrong entry.
+                            <div class="fs-12 text-muted">Laal satar: ghalat entry ko cancel karne wali ulti entry.</div>
+                        </div>
+                    </div>
+                    <div class="d-flex align-items-start gap-2">
+                        <span class="gl-swatch gl-swatch-reversed" aria-hidden="true"></span>
+                        <div>
+                            <strong class="gl-text-amber">Amber row = Reversed</strong> — the original wrong entry, cancelled by a red row.
+                            <div class="fs-12 text-muted">Peeli satar: asal ghalat entry, jo laal entry ne cancel kar di.</div>
+                        </div>
+                    </div>
+                    <div>
+                        A red row and its amber row together come to <strong>zero</strong>.
+                        <div class="fs-12 text-muted">Laal aur peeli mil kar zero — hisaab par koi asar nahi.</div>
+                    </div>
+                    <div class="ms-auto text-nowrap fs-12" id="gl-legend-counts">
+                        On this page: <span class="badge bg-danger">{{ $reversalCount }} red</span>
+                        <span class="badge gl-badge-amber">{{ $reversedCount }} amber</span>
+                    </div>
+                </div>
                 <div class="table-responsive">
-                    <table class="table table-sm mb-0">
+                    <table class="table table-sm mb-0 gl-table">
                         <caption class="visually-hidden">General ledger lines</caption>
                         <thead class="table-light">
                             <tr>
@@ -96,9 +158,20 @@
                         </thead>
                         <tbody>
                             @forelse($lines as $line)
-                            <tr>
+                            @php
+                                $glKind = $line->journalEntry?->is_reversal ? 'reversal'
+                                    : (isset($reversedIds[$line->journal_entry_id]) ? 'reversed' : null);
+                            @endphp
+                            <tr @if($glKind) class="gl-{{ $glKind }}" @endif>
                                 <td>{{ optional($line->journalEntry->entry_date)->format('Y-m-d') }}</td>
-                                <td><a href="{{ url('/finance/journal-entries/' . $line->journal_entry_id) }}">{{ $line->journalEntry->entry_no ?? '' }}</a></td>
+                                <td class="text-nowrap">
+                                    <a href="{{ url('/finance/journal-entries/' . $line->journal_entry_id) }}">{{ $line->journalEntry->entry_no ?? '' }}</a>
+                                    @if($glKind === 'reversal')
+                                        <span class="badge bg-danger ms-1" title="This entry cancels a wrong entry.">Reversal</span>
+                                    @elseif($glKind === 'reversed')
+                                        <span class="badge gl-badge-amber ms-1" title="This entry was cancelled by a Reversal entry.">Reversed</span>
+                                    @endif
+                                </td>
                                 <td class="text-muted">{{ $line->account->code ?? '' }} — {{ $line->account->name ?? '' }}</td>
                                 <td class="text-muted">
                                     {{ $line->description }}
@@ -118,8 +191,8 @@
                                     @endif
                                 </td>
                                 <td class="text-muted">{{ $line->branch->name ?? '—' }}</td>
-                                <td class="text-end">{{ (float) $line->debit > 0 ? number_format((float) $line->debit, 2) : '' }}</td>
-                                <td class="text-end">{{ (float) $line->credit > 0 ? number_format((float) $line->credit, 2) : '' }}</td>
+                                <td class="text-end gl-amt">{{ (float) $line->debit > 0 ? number_format((float) $line->debit, 2) : '' }}</td>
+                                <td class="text-end gl-amt">{{ (float) $line->credit > 0 ? number_format((float) $line->credit, 2) : '' }}</td>
                                 @if($showRunning)<td class="text-end fw-semibold">{{ number_format((float) $line->running, 2) }}</td>@endif
                             </tr>
                             @empty

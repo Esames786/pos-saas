@@ -352,4 +352,22 @@ class CateringEvent extends Model
     {
         return $this->status === self::STATUS_CANCELLED;
     }
+
+    /**
+     * Is booking par naya advance liya ja sakta hai?
+     *
+     * CATERING-ADVANCE-CONFIRMED-ONLY-1 (8 Dec) — malik: "quotation, draft me
+     * advance receive ka option khatam karein, sirf confirmation/booking par."
+     * Sirf pakki booking (`CONFIRMED_STATUSES`: confirmed → closed). Inquiry,
+     * draft, quoted aur cancelled par nahi.
+     *
+     * Sirf NAYA paisa lene ka sawal hai. Pehle se liya hua advance, us ka void,
+     * aur refund (paisa wapas) is se nahi rukte.
+     */
+    public const ADVANCE_NEEDS_CONFIRMATION = 'Advance can be taken only after Confirm Booking. Pehle booking confirm karein, phir advance lein.';
+
+    public function canTakeAdvance(): bool
+    {
+        return in_array($this->status, self::CONFIRMED_STATUSES, true);
+    }
 }

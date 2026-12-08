@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\NormalizesBranchIds;
 use App\Http\Controllers\Controller;
 use App\Models\Tenant\Account;
 use App\Models\Tenant\Branch;
+use App\Models\Tenant\JournalEntry;
 use App\Services\Finance\FinancialExportService;
 use App\Services\Finance\JournalEventResolver;
 use App\Support\CsvStreamer;
@@ -67,8 +68,16 @@ class GeneralLedgerController extends Controller
             return $this->csv($lines, $account, $showRunning, $branchIds, $eventFor);
         }
 
+        // GL-REVERSAL-COLOUR-1 (8 Dec): which of this page's entries were later
+        // reversed. A reversal itself carries `is_reversal`; the entry it cancels
+        // is only known from the other side (`reversed_entry_id`). One query.
+        $entryIds = $lines->pluck('journal_entry_id')->unique()->values();
+        $reversedIds = $entryIds->isEmpty() ? [] : JournalEntry::whereIn('reversed_entry_id', $entryIds)
+            ->pluck('reversed_entry_id')->flip()->all();
+
         return view('tenant.finance.general-ledger.index', [
             'lines'             => $lines,
+            'reversedIds'       => $reversedIds,
             'eventFor'          => $eventFor,
             'eventNotFound'     => $eventNotFound,
             'account'           => $account,

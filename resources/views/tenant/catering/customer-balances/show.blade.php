@@ -174,12 +174,19 @@
                                     {{-- Wohi permissions jo booking ki screen dekhti hai. Ek
                                          doosri permission banana "kaun paisa le sakta hai" ka
                                          do jawab bana deta. --}}
+                                    {{-- CATERING-ADVANCE-CONFIRMED-ONLY-1 (8 Dec): wohi qaida jo
+                                         booking ki screen aur store action lagate hain. --}}
                                     @can('tenant.catering.advances.store')
-                                        @if($event->status !== 'cancelled')
+                                        @if($event->canTakeAdvance())
                                             <button type="button" class="btn btn-sm btn-primary js-advance"
                                                     data-event="{{ $event->id }}" data-no="{{ $event->event_no }}"
                                                     data-balance="{{ $row['balance'] }}"
                                                     data-credit="{{ $row['credit'] }}">Receive</button>
+                                        @elseif(! $event->isCancelled())
+                                            <span class="text-muted fs-12 js-advance-needs-confirmation"
+                                                  title="{{ \App\Models\Tenant\CateringEvent::ADVANCE_NEEDS_CONFIRMATION }}">
+                                                <i class="ti ti-lock"></i> Confirm first
+                                            </span>
                                         @endif
                                     @endcan
                                     @can('tenant.catering.refunds.store')
