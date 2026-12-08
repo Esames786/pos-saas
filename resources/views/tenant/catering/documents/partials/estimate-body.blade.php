@@ -233,8 +233,12 @@
             <tr><td class="k">{{ $t('Refunded', 'واپس کیا گیا') }}</td><td class="num">-{{ number_format($position['refunded'], 2) }}</td></tr>
             <tr><td class="k">{{ $t('Net Received', 'خالص وصول شدہ') }}</td><td class="num">{{ number_format($position['net_received'], 2) }}</td></tr>
         @endif
+        {{-- CATERING-CREDIT-BRACKETS-1 (8 Dec) — malik: staff ne "1,875.00" ko
+             baqaya samjha; kaghaz black and white chhapta hai, rang kaam nahi
+             aata. Graahak ka zyada diya hua paisa brackets me: (1,875.00).
+             dir="ltr" taake Urdu kaghaz par brackets ulte na hon. --}}
         @if($position['customer_credit'] > 0)
-            <tr><td style="font-weight:bold;">{{ $t('Refundable to Customer', 'گاہک کو واپس کرنا ہے') }}</td><td class="num" style="font-weight:bold;">{{ number_format($position['customer_credit'], 2) }}</td></tr>
+            <tr><td style="font-weight:bold;">{{ $t('Refundable to Customer', 'گاہک کو واپس کرنا ہے') }}</td><td class="num" style="font-weight:bold;"><span dir="ltr">({{ number_format($position['customer_credit'], 2) }})</span></td></tr>
         @else
             <tr><td style="font-weight:bold;">{{ $t('Balance', 'بقایا') }}</td><td class="num" style="font-weight:bold;">{{ number_format($position['balance_due'], 2) }}</td></tr>
         @endif

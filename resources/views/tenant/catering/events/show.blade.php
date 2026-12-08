@@ -1093,10 +1093,20 @@
             <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
                 <h5 class="mb-0">Receipts &amp; Refunds</h5>
                 <div class="d-flex gap-2">
-                    @if(! $event->isCancelled() && $position['balance_due'] > 0)
+                    {{-- CATERING-ADVANCE-CONFIRMED-ONLY-1 (8 Dec): new money only on a
+                         confirmed booking. Before that the button gives way to a line
+                         that says what to do first. The store action checks the same rule. --}}
+                    @if($event->canTakeAdvance() && $position['balance_due'] > 0)
                         @can('tenant.catering.advances.store')
                             <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#advanceModal"
                                     title="Posts the payment to the general ledger and increases the selected cash/bank balance.">Record Advance</button>
+                        @endcan
+                    @elseif(! $event->isCancelled() && $position['balance_due'] > 0)
+                        @can('tenant.catering.advances.store')
+                            <span class="text-muted fs-12 align-self-center text-end" id="advance-needs-confirmation">
+                                <i class="ti ti-lock me-1"></i>Advance only after <strong>Confirm Booking</strong>
+                                <br><span class="fs-11">Pehle booking confirm karein, phir advance lein.</span>
+                            </span>
                         @endcan
                     @endif
                     @if($position['refund_ceiling'] > 0)
