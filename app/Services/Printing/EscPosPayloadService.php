@@ -960,11 +960,20 @@ class EscPosPayloadService
         // Measure the numeric columns against the WHOLE table first (short money — no forced .00),
         // so whole-rupee prices shrink the numbers and hand the freed width to the item name.
         $printable = $sale->lines->filter(fn ($l) => ($l->line_kind ?? 'standard') !== 'component');
-        $measure = $printable->map(fn ($l) => [
-            $this->quantity((float) $l->quantity),
-            $this->money((float) $l->unit_price),
-            $this->money((float) $l->line_total),
-        ])->all();
+        // WEBSITE-ADDON-OWN-LINE-1: a paid add-on is its own row (qty · rate · amount); the item row keeps its own price.
+        // Keyed by the line OBJECT, not its id — a preview builds lines in memory that have no id yet.
+        $split = [];
+        foreach ($printable as $l) {
+            $split[spl_object_id($l)] = \App\Support\ReceiptAddonRows::forLine($l);
+        }
+        $measure = [];
+        foreach ($printable as $l) {
+            $parts = $split[spl_object_id($l)];
+            $measure[] = [$this->quantity((float) $l->quantity), $this->money($parts['rate']), $this->money($parts['amount'])];
+            foreach ($parts['rows'] as $row) {
+                $measure[] = [$this->quantity($row['qty']), $this->money($row['rate']), $this->money($row['amount'])];
+            }
+        }
         [$nameW, $qtyW, $rateW, $amountW] = $this->receiptColumnWidths($measure, $w, $dividers);
 
         $out .= str_repeat('-', 42) . "\n";
@@ -979,11 +988,12 @@ class EscPosPayloadService
 
             // Item row in columns: description (wraps) | qty | unit rate | line amount. The numbers
             // keep their own columns, so a long name never collides with them.
+            $parts = $split[spl_object_id($line)];
             $out .= $this->sized($this->itemColumns(
                 (string) ($line->product_name ?? ''),
                 $this->quantity((float) $line->quantity),
-                $this->money((float) $line->unit_price),
-                $this->money((float) $line->line_total),
+                $this->money($parts['rate']),
+                $this->money($parts['amount']),
                 $nameW, $qtyW, $rateW, $amountW, $dividers
             ), $rowTall);
 
@@ -1003,15 +1013,26 @@ class EscPosPayloadService
                 $out .= "  * {$line->kitchen_note}\n";
             }
 
-            // Modifiers and combo components sit UNDER the item as name-only sub-rows (no price
-            // columns — a modifier's delta rides in the parent's amount, a component has no price).
-            foreach ($this->lineModifiers($line) as $modifier) {
+            // Free choices (and price cuts) sit UNDER the item as name-only sub-rows; a component has no price.
+            foreach ($parts['labels'] as $modifier) {
                 $label = '  + ' . $modifier['name'];
                 $delta = (float) ($modifier['price_delta'] ?? 0);
                 if ($delta !== 0.0) {
                     $label .= ' (' . ($delta > 0 ? '+' : '') . number_format($delta, 2) . ')';
                 }
                 $out .= $this->sized($label . "\n", $rowTall);
+            }
+            // WEBSITE-ADDON-OWN-LINE-1: a PAID add-on is its own row — how many, at what, for how much — so the
+            // packer reads "2 sauces", not a "+100" folded into the rice's rate.
+            foreach ($parts['rows'] as $row) {
+                // Indented two spaces like the free-choice labels above, so the row reads as part of its item.
+                $out .= $this->sized($this->itemColumns(
+                    '+ ' . $row['name'],
+                    $this->quantity($row['qty']),
+                    $this->money($row['rate']),
+                    $this->money($row['amount']),
+                    $nameW, $qtyW, $rateW, $amountW, $dividers, '  '
+                ), $rowTall);
             }
 
             // COMBO-RECEIPT-NAME-ONLY: a deal prints its NAME + price only — its component breakdown
@@ -1140,6 +1161,10 @@ class EscPosPayloadService
         // heading. NULL falls back to the KOT font, so nothing changes until a value is set.
         $rowBig   = $this->scaleFor($layout?->item_font_size ?? $layout?->kot_font_size);
         $timeBig  = $this->scaleFor($layout?->time_font_size ?? $layout?->kot_font_size);
+        // KOT-CANCEL-CROSS-1: the order type line and the TABLE line carry their own size too (Khatri's owner,
+        // 28 Nov: "order type thora bara, table bhi"). NULL = the KOT font, so no ticket changes until set.
+        $typeBig  = $this->scaleFor($layout?->order_type_font_size ?? $layout?->kot_font_size);
+        $tableBig = $this->scaleFor($layout?->table_font_size ?? $layout?->kot_font_size);
         $dividers = $show('show_column_dividers', false);
         // Divider prints at NORMAL width (scaled() resets size), so it must span the FULL paper — 42
         // dashes on 80mm. Dividing by the KOT font width made it only ~21 at a big font, ending the
@@ -1177,14 +1202,25 @@ class EscPosPayloadService
             default => 'KOT #' . ($sequenceNo ?: 1),
         };
         $heading = $stars ? '*** ' . $kotLabel . ' ***' : $kotLabel;
+        $headingScale = $big;
+        // KOT-CANCEL-CROSS-1 — a cancel ticket used to differ from the order's own ticket by the one word
+        // CANCEL, at the same size as every other big line, and its item rows are identical. In a rush the
+        // kitchen cooks it again. With the KOT layout switch on, the cancel heading is crossed on both
+        // sides and at least double size (21 characters a line: "XX CANCEL KOT #99 XX" is 20). The crosses
+        // replace the stars on a cancel ticket. Read null-safe for the same reason as the stars above: a
+        // row from before the migration has no such attribute and must print today's ticket.
+        if ($eventType === 'cancel' && $layout !== null && (bool) ($layout->show_cancel_cross ?? false)) {
+            $heading = 'XX ' . $kotLabel . ' XX';
+            $headingScale = ['w' => max($big['w'], 2), 'h' => max($big['h'], 2)];
+        }
         // The heading (KOT / CANCEL KOT / ADDITION KOT) reads at the same big scale as the order
         // type and category below it — a cancel ticket the kitchen can read across the pass.
-        $out .= $this->scaled($heading, $big, true, true);
+        $out .= $this->scaled($heading, $headingScale, true, true);
         if ($eventType === 'duplicate') {
             $out .= $this->center('DUPLICATE ' . max($copyNo, 1)) . "\n";
         }
         $orderTypeLabel = strtoupper(str_replace('_', ' ', $sale->order_type ?? 'SALE'));
-        $out .= $this->scaled($stars ? '** ' . $orderTypeLabel . ' **' : $orderTypeLabel, $big, true, true);
+        $out .= $this->scaled($stars ? '** ' . $orderTypeLabel . ' **' : $orderTypeLabel, $typeBig, true, true);
         // One ticket per category — name the category so the station knows the slip is theirs.
         // The show_category_header toggle (default ON) lets a single-station kitchen drop this line.
         if ($show('show_category_header', true) && ! empty($payload['kot_category'])) {
@@ -1209,7 +1245,7 @@ class EscPosPayloadService
 
         if ($show('show_table_info')) {
             if ($sale->restaurantTable) {
-                $out .= $this->scaled('TABLE: ' . $sale->restaurantTable->table_no, $big, true);
+                $out .= $this->scaled('TABLE: ' . $sale->restaurantTable->table_no, $tableBig, true);
             }
             if ($sale->restaurantWaiter) {
                 $out .= $this->scaled('WAITER: ' . strtoupper($sale->restaurantWaiter->name), $big, true);
@@ -1430,12 +1466,15 @@ class EscPosPayloadService
      * caller measures the whole table's qty/rate/amount first and hands the widths here, so every
      * row lines up and the name column claims all the width the (now shorter) numbers don't use.
      */
-    private function itemColumns(string $name, string $qty, string $rate, string $amount, int $nameW, int $qtyW, int $rateW, int $amountW, bool $dividers = false): string
+    private function itemColumns(string $name, string $qty, string $rate, string $amount, int $nameW, int $qtyW, int $rateW, int $amountW, bool $dividers = false, string $indent = ''): string
     {
         // A `|` between columns when the layout asks for divider lines, otherwise a single space —
         // the widths were measured for the matching gap by receiptColumnWidths().
+        // $indent (an add-on row under its item) is kept on the name and on every wrapped line; the
+        // name is trimmed, so a leading space passed in $name would be lost.
         $sep = $dividers ? ' | ' : ' ';
-        $lines = explode("\n", wordwrap(trim($name), max($nameW, 6), "\n", true));
+        $lines = explode("\n", wordwrap(trim($name), max($nameW - strlen($indent), 6), "\n", true));
+        $lines = array_map(fn ($l) => $indent . $l, $lines);
         $head = array_shift($lines);
 
         $row = $this->mbStrPad($head, $nameW) . $sep

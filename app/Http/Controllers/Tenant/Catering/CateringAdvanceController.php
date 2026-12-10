@@ -74,6 +74,13 @@ class CateringAdvanceController extends Controller
                 .' recorded ('.$refund->refund_no.') — taken out of the credit held for this booking.');
         }
 
+        // CATERING-ADVANCE-CONFIRMED-ONLY-1 (8 Dec) — new money only on a
+        // confirmed booking. The button is hidden too, but a form can still be
+        // posted, so this is the real guard. Refunds above are not affected.
+        if (! $cateringEvent->canTakeAdvance()) {
+            return back()->withErrors(['advance' => CateringEvent::ADVANCE_NEEDS_CONFIRMATION])->withInput();
+        }
+
         // The authority to create a liability is not the authority to record a
         // payment. A crafted post cannot borrow it: the flag is dropped here for
         // anyone who has not been granted it.
