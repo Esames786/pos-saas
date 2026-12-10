@@ -446,6 +446,9 @@ return [
         'edge:local:bootstrap-pull', // first-boot: pull + verify + import the Cloud bootstrap snapshot, then acknowledge
         'edge:local:gateway-cert',   // import the LAN TLS certificate (PFX → PEM files under the data root) for the gateway
         'edge:local:uninstall-data', // EXPLICIT data removal at uninstall (typed confirmation; refuses while events are unsynced)
+        // 0.9.1 SELF-HEAL (docs/plans/edge-branch-server-self-heal-2026-12-10.md).
+        'edge:local:heartbeat-loop', // W1: the heartbeat on its own clock, from state/authority.json — works with the local DB down
+        'edge:local:self-heal',      // W3: detect a broken local DB and rebuild it (Cloud pull / kept snapshot + backup + journal)
         // 0.8.3 SERVICE RELIABILITY (read-only / wait-only operator commands).
         'edge:local:wait-db',        // bounded, classified wait for the Edge-local database (task command lines, updater, reboot drill)
         'edge:local:worker-status',  // singleton worker slots + recorded process identity (+ OS liveness with --probe)
@@ -730,6 +733,13 @@ return [
     'appliance' => [
         'data_root' => env('EDGE_DATA_ROOT'),
         'env_file'  => 'appliance.env',
+    ],
+    /*
+    | 0.9.1 SELF-HEAL — K3 state file dir (state/authority.json, EdgeAuthorityStateFile). Empty = <data_root>/state on an
+    | appliance, storage/app/edge-state in a dev tree. Tests point it at a temp dir.
+    */
+    'state' => [
+        'dir' => env('EDGE_STATE_DIR'),
     ],
     /*
     | PRINT ARCHITECTURE LOCK (P4 §3). Network (LAN) printers: Online = the Cloud print path; Local Mode = the

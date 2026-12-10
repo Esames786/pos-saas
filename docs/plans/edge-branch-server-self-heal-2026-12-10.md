@@ -210,3 +210,120 @@ The owner chose one install over a separate manual repair. The steps below are w
 - Which night he can be at the PC for the 0.9.1 install, once the LAB drills pass.
 - UPS purchase, and the BIOS power-on setting at Khatri.
 - The SMTP fix for `info@bingoopos.com`, when he wants the email alert back.
+
+## 8. Contracts between the build streams (binding; change only through the lead)
+
+### K1. Heartbeat `health` block and the `detached` answer (S1 Cloud, S2 appliance)
+
+- **Request:** the appliance may add an optional block, `health: {db, can_take_over, reason, since, heal}`.
+  - `db` is `ok`, `down`, `corrupt` or `healing`.
+  - `can_take_over` is a bool.
+  - `reason` is a string of at most 190 characters, or null.
+  - `since` is ISO-8601, or null.
+  - `heal` is `{phase, last_result, last_heal_at}`, or null.
+  - It sits beside `seq`, `edge_state` and `build`. An invalid block is dropped and never refuses the beat (same rule as `build`).
+- **Cloud storage, on the lease row:**
+  - `edge_health` is `ok`, `sick` or `healing` (`down` and `corrupt` both map to `sick`).
+  - `edge_health_reason` and `edge_health_at` are also set.
+  - A beat with no `health` block leaves the three columns as they are, so a 0.9.0 appliance stays `null` ("unknown").
+- **Cloud answer:** adds `detached` (bool), `detached_at` and `detach_reason`. A 0.9.0 appliance ignores them.
+- **A sick appliance always sends `edge_state=standby`** (or `local_active` if it truly holds authority). It never claims a takeover while `can_take_over=false`.
+
+### K2. Detach / Re-attach (S1)
+
+- **Detach** (Owner only, route `tenant.offline-edge.detach`, POST, CSRF, confirm):
+  - sets `detached_at`, `detached_by_user_id` and `detach_reason`;
+  - runs the same `release()` as the command;
+  - `blocksCloud()` returns **false first** while detached.
+- **Holder = edge** (the appliance is selling offline):
+  - Detach needs a second, typed confirmation.
+  - The screen says its unsynced offline sales will still reach the Cloud.
+  - Sale/return/finance ingestion must keep accepting that device's outbox while detached.
+- **Heartbeats while detached:**
+  - They are accepted (seq, health and `last_heartbeat_at` are stored) but never fence.
+  - `edge_state=local_active` from a detached device gets 409 `EDGE_DETACHED`. The Cloud never hands authority to a detached Branch Server.
+- **Re-attach** (Owner only, route `tenant.offline-edge.reattach`):
+  - clears the three columns, and the next beat re-arms the fence as today;
+  - warns, without refusing, when the last beat is older than 120 s.
+- **Audit:** a `Log::info('[edge-setup-audit] …')` line, like auto-takeover.
+
+### K3. `state/authority.json` (shared; class `App\Services\Edge\EdgeAuthorityStateFile`, already in the base branch)
+
+- Keys are in `EdgeAuthorityStateFile::DEFAULTS`. Writes are atomic under `authority.lock`.
+- `edge_local_meta` stays authoritative while the DB is healthy. Every writer of authority state also writes the file:
+  - heartbeat ack: `seq`, `last_ack_at`, `lease_ttl_seconds`, `holder_seen`, `detached`;
+  - takeover: the file is written **before** the DB commit;
+  - handback;
+  - bind/bootstrap: `device_id`, `tenant`, `branch_id`, `activation_epoch`;
+  - self-heal: the `heal` block.
+- **seq:** each beat uses `max(file.seq, meta.seq) + 1`. On STALE_HEARTBEAT the Cloud's seq is adopted into both.
+- **Lapse check:** `cloudLeaseLapsedLocally()` uses the later of `file.last_ack_at` and `meta.authority_last_ack_at`.
+
+### K4. `returnable/refresh?since` (S1, both sides)
+
+- **Request:** body `{since: <cursor>}` is optional. Without it, the Cloud returns today's full package unchanged (0.9.0 appliances).
+- **Response:** adds `mode` (`full` | `delta`) and `cursor`.
+  - A delta carries only population sales that changed after the cursor (sale, its lines, payments and returns, same shape).
+  - It also carries the data the appliance needs to prune sales that left the population.
+- **Appliance:**
+  - Stores the cursor in `edge_local_meta`. A missing or unknown cursor means a full pull.
+  - **Never rewrites an unchanged row.**
+  - Prunes `cloud_mirror` sales, and their children, that left the population, **except** sales referenced by a local return or a local outbox event.
+
+### K5. Self-heal (S3)
+
+- **Command:** `edge:local:self-heal [--if-needed] [--check-only] [--force] [--json]`.
+- **Task `BingooEdgeSelfHeal`:** runs as SYSTEM at startup and every 2 minutes with `--if-needed`. When nothing is wrong it exits fast.
+- **It starts a heal when** any of these is true:
+  - the request file `state/heal.request` exists (written by the heartbeat loop on a crash loop or a failed write probe);
+  - the service will not start;
+  - corruption markers are in `mysql-error.log` since the last heal;
+  - `--force`.
+- **Phases** are written to `authority.json` `heal`: `detecting`, `stopping`, `moving_aside`, `initialising`, `schema`, `restoring_own_data`, `pulling_cloud` / `loading_snapshot`, `verifying`, `done` / `failed`.
+- **No DB at all:** the heartbeat loop reports `health.db=healing` while the phase is not done or failed.
+- **The heal never deletes** an outbox event, a PIN credential, or a local customer that is not provably in the journal or the backup. Otherwise it stops with `failed` and keeps the broken folder.
+
+### K6. Journal (S3)
+
+- **Location:** `<data_root>/journal/`, append-only NDJSON. Each line is encrypted with the recovery key, using the same envelope crypto as `EdgeBackupService`.
+- **Appended after commit:** every outbox insert, every outbox state change to acknowledged (for compaction), every PIN credential write, and every local customer write. Each append is flushed and fsynced.
+- **Compaction:** once a day or past 5 MB. Rewrite keeping only entries whose outbox is not acknowledged, plus the latest credential and customer entries.
+- **Replay:** after a backup restore, re-insert anything newer than the backup, matched by `event_uuid`, `sale_uuid` and the credential id. Cloud ingestion is idempotent, so a replayed sale lands once.
+
+### K7. Tasks, settings, install (S3)
+
+- **`EdgeSupervisionPlan` + `Register-EdgeServices.ps1`:**
+  - add `BingooEdgeHeartbeat` (`edge:local:heartbeat-loop`, continuous, LOCAL SERVICE);
+  - add `BingooEdgeSelfHeal` (K5, SYSTEM);
+  - run `sc failure BingooEdgeMySQL` with restart actions.
+- **Wizard update mode:**
+  - rewrites the durability lines in `my.ini`, then restarts MySQL once;
+  - runs `edge:local:self-heal --force-check` **before** the schema upgrade, so a broken DB is rebuilt during the install (§4);
+  - turns Fast Startup off.
+- **Updater:** stays LOCAL SERVICE and cannot do these, so 0.9.1 needs one attended install.
+
+### K8. Switch to Offline (S2)
+
+- **The local endpoint** records the request in `authority.json` `takeover` and answers at once: "switching". The page polls the status and shows the countdown or "theek ho raha hai".
+- **The worker completes the switch:**
+  - **Cooperative** (an acknowledged beat less than 60 s old): one direct beat with `edge_state=local_active`.
+    - When the ack says `holder=edge`: pull the live-state mirror once more (the Cloud now refuses sales, so this copy is complete), then commit `local_active`.
+    - If the appliance restarts and sees `holder=edge` while it is still standby: it finishes the pending takeover. With no pending request, it hands back through the handback endpoint.
+  - **Countdown:** at `last_ack + TTL + skew`.
+  - **DB unhealthy:** wait for the heal (K5), then continue.
+- **Readiness checks:** see W5. Only the safe-moment rule (`AUTHORITY_TAKEOVER_SAFE`, or the cooperative ack) can hold a switch back. A missing PIN, binding or entitlement is restored first; if it cannot be, the page names the one thing to do.
+- **Auto takeover stays OFF.**
+
+### Streams and file ownership
+
+| Stream | Worktree / branch | Owns |
+|---|---|---|
+| S1 Cloud | `pos-saas-e10-s1` / `e10/s1-cloud` | lease migration + `EdgeAuthorityLeaseService` + `EdgeAuthorityApiController` (K1, K2); Offline Edge controller/view/routes/permissions; returnable projection and controller + appliance `EdgeReturnableCacheClient` / `EdgeReturnableSaleCacheService` (K4) |
+| S2 Heartbeat + switch | `pos-saas-e10-s2` / `e10/s2-heartbeat` | `edge:local:heartbeat-loop`, `EdgeAuthorityService`, `EdgeAuthorityLeaseClient`, `EdgeAuthorityTick`, `EdgeStandbyFreshnessService` (timeouts / time budget only), the worker command, `EdgeLocalAuthorityControlController` + the switch page (K1 sender, K3 writers, K8) |
+| S3 Self-heal + journal + install | `pos-saas-e10-s3` / `e10/s3-selfheal` | `edge:local:self-heal`, journal, backup/restore merge, kept snapshot, outbox/credential/customer journal hooks, `EdgeSupervisionPlan`, `scripts/edge/*` (wizard, register, update), `my.ini` (K5–K7) |
+
+- `config/edge.php` already lists both new commands in `cli_allowlist`.
+- **Test DB sets:**
+  - S1: `pos_test_master_e10s1` / `pos_test_tenant_e10s1_edge` / `pos_test_edge_local_e10s1`;
+  - S2 and S3: the same pattern with `e10s2` and `e10s3`.
+- Targeted classes only, one run at a time per stream. The full MySQL gate is run by the lead after integration.
