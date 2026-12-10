@@ -449,6 +449,7 @@ return [
         // 0.9.1 SELF-HEAL (docs/plans/edge-branch-server-self-heal-2026-12-10.md).
         'edge:local:heartbeat-loop', // W1: the heartbeat on its own clock, from state/authority.json — works with the local DB down
         'edge:local:self-heal',      // W3: detect a broken local DB and rebuild it (Cloud pull / kept snapshot + backup + journal)
+        'edge:local:journal',        // W4/K6: journal status / checkpoint / compaction (the hourly backup also maintains it)
         // 0.8.3 SERVICE RELIABILITY (read-only / wait-only operator commands).
         'edge:local:wait-db',        // bounded, classified wait for the Edge-local database (task command lines, updater, reboot drill)
         'edge:local:worker-status',  // singleton worker slots + recorded process identity (+ OS liveness with --probe)
@@ -740,6 +741,20 @@ return [
     */
     'state' => [
         'dir' => env('EDGE_STATE_DIR'),
+    ],
+    /*
+    | 0.9.1 SELF-HEAL — K6 journal (EdgeJournal): an append-only, encrypted (recovery key) copy of every outbox event,
+    | acknowledgement, PIN credential and till customer, written after each commit OUTSIDE MySQL. Empty dir =
+    | <data_root>/journal on an appliance, storage/app/edge-journal in a dev tree. Compacted once a day or past compact_bytes.
+    | K9 heal captures (EdgeOwnDataRecovery): <data_root>/heal, storage/app/edge-heal in a dev tree.
+    */
+    'journal' => [
+        'dir'           => env('EDGE_JOURNAL_DIR'),
+        'enabled'       => (bool) env('EDGE_JOURNAL_ENABLED', true),
+        'compact_bytes' => (int) env('EDGE_JOURNAL_COMPACT_BYTES', 5 * 1024 * 1024),
+    ],
+    'heal' => [
+        'dir' => env('EDGE_HEAL_DIR'),
     ],
     /*
     | PRINT ARCHITECTURE LOCK (P4 §3). Network (LAN) printers: Online = the Cloud print path; Local Mode = the

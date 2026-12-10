@@ -46,6 +46,10 @@ class EdgeLocalBackupCommand extends Command
 
         $this->info('Backup written: ' . $row->path);
         $this->line('  checksum ' . substr($row->checksum, 0, 16) . '…  size ' . $row->size_bytes . ' bytes');
+        if (($row->status ?? null) === EdgeBackupService::STATUS_PARTIAL) {
+            // 0.9.1: one unreadable table never aborts the backup — the rest is saved and a self-heal is requested.
+            $this->warn('  PARTIAL: could not read ' . implode(', ', array_keys((array) ($row->unreadable_tables ?? []))) . ' — heal requested (' . EdgeBackupService::healRequestPath() . ').');
+        }
 
         return self::SUCCESS;
     }

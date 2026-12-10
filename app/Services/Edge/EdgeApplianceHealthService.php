@@ -447,6 +447,9 @@ class EdgeApplianceHealthService
                     if ($last['age_seconds'] > 2 * 3600) {
                         $problems[] = 'Last backup is older than 2 hours.';
                     }
+                    if ($last['status'] === EdgeBackupService::STATUS_PARTIAL) {
+                        $problems[] = 'Last backup was PARTIAL — a local table could not be read (a self-heal was requested).';
+                    }
                 } elseif ($meta->runtime_state === EdgeLocalMeta::STATE_BOOTSTRAPPED) {
                     $problems[] = 'No backup has been taken yet.';
                 }
@@ -454,7 +457,27 @@ class EdgeApplianceHealthService
         } catch (Throwable) {
         }
 
-        return ['recovery_key_configured' => $configured, 'recovery_key_id' => (string) config('edge.backup.recovery_key_id', 'k1'), 'path' => (string) config('edge.backup.path'), 'path_writable' => is_dir((string) config('edge.backup.path')) ? is_writable((string) config('edge.backup.path')) : null, 'retention' => (int) config('edge.backup.retention', 24), 'last' => $last];
+        return ['recovery_key_configured' => $configured, 'recovery_key_id' => (string) config('edge.backup.recovery_key_id', 'k1'), 'path' => (string) config('edge.backup.path'), 'path_writable' => is_dir((string) config('edge.backup.path')) ? is_writable((string) config('edge.backup.path')) : null, 'retention' => (int) config('edge.backup.retention', 24), 'last' => $last, 'journal' => $this->journal($configured, $problems)];
+    }
+
+    /** 0.9.1 K6: the journal (the copy of every offline sale / PIN / till customer outside MySQL). Non-secret. */
+    private function journal(bool $keyConfigured, array &$problems): array
+    {
+        try {
+            $status = app(SelfHeal\EdgeJournal::class)->status();
+        } catch (Throwable $e) {
+            return ['error' => get_class($e)];
+        }
+        if ($status['enabled'] && ! $status['available'] && $keyConfigured) {
+            $problems[] = 'Sales journal is OFF — the backup recovery key is not usable, so offline sales have no copy outside the local database.';
+        } elseif ($status['degraded']) {
+            $problems[] = 'Sales journal is DEGRADED since ' . (string) $status['degraded_since'] . ' (' . (int) $status['degraded_failures']
+                . ' write(s) failed: ' . (string) $status['degraded_reason'] . ') — the next backup re-seeds it from the database.';
+        } elseif ($status['available'] && $status['dir_writable'] === false) {
+            $problems[] = 'Sales journal folder is not writable: ' . (string) $status['dir'] . '.';
+        }
+
+        return $status;
     }
 
     private function update(array &$problems): array

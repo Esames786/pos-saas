@@ -27,13 +27,16 @@ class EdgeFreshDbRecoveryMySqlTest extends MySqlTenantTestCase
     use TenantFixtures;
     use EdgeLocalRuntimeFixture;
 
-    private string $dbA = 'bingoo_edge_recov_a';
-    private string $dbB = 'bingoo_edge_recov_b';
+    // 0.9.1: per-worktree names (EdgeTestDatabases) — the old shared literals let parallel worktrees drop each other's DBs.
+    private string $dbA = '';
+    private string $dbB = '';
     private static bool $provisioned = false;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->dbA = \Tests\MySql\Support\EdgeTestDatabases::local('recov_a');
+        $this->dbB = \Tests\MySql\Support\EdgeTestDatabases::local('recov_b');
         config([
             'app.role' => 'branch_server',
             'edge.backup.path' => sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'edge-freshdb-' . Str::lower(Str::random(6)),
