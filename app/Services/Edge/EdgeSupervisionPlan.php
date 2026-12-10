@@ -16,7 +16,7 @@ use RuntimeException;
  *   - branch_server ONLY — a Cloud host supervises nothing here (fail closed);
  *   - every task runs an EDGE-ALLOWLISTED artisan command — a Cloud command can never be scheduled;
  *   - least privilege — a restricted service account, NON-elevated, NEVER SYSTEM (0.9.1: the one exception is the self-heal
- *     task, selfHeal(), described separately: fixed command line, SYSTEM because it repairs the MySQL service and its folder);
+ *     HELPER, selfHealHelper(), described separately: Windows PowerShell + one admin-only script, no PHP, allowlisted actions);
  *   - one logical instance — the print worker via its singleton heartbeat row, the sync sender via the
  *     outbox SKIP-LOCKED lease, backup via its single-writer file lock, the authority worker via its DB
  *     singleton, each web backend via its own loopback listen port (so a duplicate task run is safe);
@@ -45,6 +45,8 @@ class EdgeSupervisionPlan
     public const UPDATER_TASK = 'BingooEdgeUpdater';
     public const HEARTBEAT_TASK = 'BingooEdgeHeartbeat';
     public const SELF_HEAL_TASK = 'BingooEdgeSelfHeal';
+    public const SELF_HEAL_HELPER_TASK = 'BingooEdgeSelfHealHelper';
+    public const SELF_HEAL_HELPER_SCRIPT = 'Invoke-EdgeSelfHealHelper.ps1';
     public const MYSQL_SERVICE = 'BingooEdgeMySQL';
 
     /** sc.exe failure actions for the Edge MySQL service: restart after 5 s, 10 s, 30 s; the count resets after a day. */
@@ -91,6 +93,13 @@ class EdgeSupervisionPlan
         // running through a self-heal and an update (Update-EdgeAppliance / EdgeWriterTaskControl exclude it from their stops).
         $tasks[] = $this->task(self::HEARTBEAT_TASK, 'edge:local:heartbeat-loop', $phpPath, $artisan, $appRoot, [
             'trigger' => 'at_startup', 'kind' => 'continuous', 'singleton' => self::SINGLETON_HEARTBEAT_LOOP, 'startup_db_retry' => false,
+        ]);
+        // 0.9.1 W3 — the SELF-HEAL check/repair at boot and every 2 minutes, as the same LOCAL SERVICE account (privilege split):
+        // every privileged step (MySQL service, data folder, writer tasks) is a request to the SYSTEM helper, selfHealHelper().
+        // Never waits for MySQL (a broken MySQL is what it is for); a repair may take long, a healthy check takes seconds.
+        $tasks[] = $this->task(self::SELF_HEAL_TASK, 'edge:local:self-heal', $phpPath, $artisan, $appRoot, [
+            'trigger' => 'at_startup', 'kind' => 'periodic', 'repeat_minutes' => 2, 'singleton' => self::SINGLETON_SELF_HEAL_LOCK,
+            'startup_db_retry' => false, 'extra_arguments' => '--if-needed', 'execution_limit_minutes' => 180,
         ]);
         $tasks[] = $this->task('BingooEdgeBackup', 'edge:local:backup', $phpPath, $artisan, $appRoot, [
             'trigger' => 'at_startup', 'kind' => 'periodic', 'repeat_minutes' => 60, 'singleton' => self::SINGLETON_BACKUP_LOCK,
@@ -151,45 +160,65 @@ class EdgeSupervisionPlan
     }
 
     /**
-     * 0.9.1 W3 — the SELF-HEAL task: `edge:local:self-heal --if-needed` at boot and every 2 minutes. The ONE task that runs as
-     * SYSTEM (RunLevel Highest): a repair stops/starts the BingooEdgeMySQL service, renames its data folder and re-initialises
-     * it, which the least-privilege service account cannot do. It is described separately (like the gateway) so the worker
-     * invariant of tasks() - LOCAL SERVICE, non-elevated, never SYSTEM - stays provable. It does not wait for MySQL (a broken
-     * MySQL is what it is for), runs independently of every other task, and its command line carries no secret.
+     * 0.9.1 W3 (privilege split) — the SELF-HEAL HELPER: the ONE task that runs as SYSTEM. It runs no PHP and nothing from a
+     * folder the service account can write: only Windows PowerShell (System32) with ONE pure-ASCII script the attended installer
+     * copies into <install root>\selfheal (SYSTEM + Administrators full, everyone else read) next to a helper.json of fixed paths.
+     * The 2-minute self-heal task (LOCAL SERVICE, in tasks()) asks it, through request/response files in <data root>\state\helper,
+     * for an ALLOWLISTED action only (MySQL service status/start/stop, data folder move-aside/initialise/prune, my.ini durability,
+     * writer tasks stop/start); no path, command or argument travels in a request. Described separately (like the gateway) so the
+     * worker invariant of tasks() - LOCAL SERVICE, non-elevated, never SYSTEM - stays provable.
+     *
+     * @param  list<array<string,mixed>>  $tasks  tasks() of the same plan: the writer task names the helper may stop/start
      */
-    public function selfHeal(string $phpPath, string $appRoot): array
+    public function selfHealHelper(string $installRoot, string $dataRoot, array $tasks): array
     {
         if (! EdgeRuntime::isBranchServer()) {
             throw new RuntimeException('SUPERVISION_NOT_BRANCH_SERVER: only a Branch Server supervises Edge workers.');
         }
-        if (! EdgeConsoleBoundary::isAllowed('edge:local:self-heal')) {
-            throw new RuntimeException('SUPERVISION_COMMAND_DENIED: edge:local:self-heal is not Edge-allowlisted.');
+        $installRoot = rtrim($installRoot, "/\\");
+        $dataRoot = rtrim($dataRoot, "/\\");
+        $dir = $installRoot . '\\selfheal';
+        $script = $dir . '\\' . self::SELF_HEAL_HELPER_SCRIPT;
+        $keep = ['edge:local:serve', 'edge:local:heartbeat-loop', 'edge:local:self-heal'];
+        $writers = [];
+        foreach ($tasks as $t) {
+            if (! in_array((string) ($t['artisan_command'] ?? ''), $keep, true)) {
+                $writers[] = (string) $t['name'];
+            }
         }
-        $appRoot = rtrim($appRoot, "/\\");
-        $artisan = $appRoot . DIRECTORY_SEPARATOR . 'artisan';
 
         return [
-            'name' => self::SELF_HEAL_TASK,
-            'kind_of_process' => 'artisan',
-            'artisan_command' => 'edge:local:self-heal',
-            'executable' => $phpPath,
-            'arguments' => '"' . $artisan . '" edge:local:self-heal --if-needed',
-            'working_directory' => $appRoot,
+            'name' => self::SELF_HEAL_HELPER_TASK,
+            'kind_of_process' => 'powershell',
+            'install_dir' => $dir,
+            'script' => $script,
+            'executable' => 'powershell.exe',   // Register-EdgeServices renders %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe
+            'arguments' => '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' . $script . '"',
+            'working_directory' => $dir,
             'principal' => self::SYSTEM_ACCOUNT,
             'run_level' => 'highest',
             'logon_type' => 'service_account',
             'trigger' => 'at_startup',
-            'kind' => 'periodic',
-            'repeat_minutes' => 2,
-            // a repair (pull + schema) may take long; a healthy check takes seconds. IgnoreNew: never two at once.
-            'execution_limit_minutes' => 180,
-            'restart_count' => 3,
+            'kind' => 'continuous',
+            'restart_count' => 999,
             'restart_interval_minutes' => 1,
             'start_when_available' => true,
-            'singleton' => self::SINGLETON_SELF_HEAL_LOCK,
+            'singleton' => 'helper_single_instance',   // MultipleInstances IgnoreNew + the script's own exclusive helper.lock
             'listen' => null,
-            'startup_db_retry' => false,
             'stop' => 'task',
+            // helper.json: written by the ELEVATED installer from appliance.json (data root) + these names, never read from a
+            // service-account-writable file at run time. my.ini / basedir / datadir come from the MySQL service's own ImagePath.
+            'config' => [
+                'v' => 1,
+                'data_root' => $dataRoot,
+                'ipc_dir' => $dataRoot . '\\state\\helper',
+                'mysql_service' => (string) config('edge.self_heal.mysql_service', self::MYSQL_SERVICE),
+                'appliance_env' => $dataRoot . '\\config\\appliance.env',
+                'selfheal_env' => $dataRoot . '\\config\\selfheal.env',
+                'writer_tasks' => $writers,
+                'keep_broken' => max(1, min(10, (int) config('edge.self_heal.keep_broken', 2))),
+                'poll_ms' => 1500,
+            ],
         ];
     }
 
@@ -319,6 +348,6 @@ NGINX;
             'startup_db_wait_seconds' => (int) config('edge.workers.db_startup_wait_seconds', 180),
             'startup_db_wait_command' => 'edge:local:wait-db',
             'stop' => 'cooperative',        // graceful stop first, never a hard kill that orphans a lease
-        ];
+        ] + (isset($policy['execution_limit_minutes']) ? ['execution_limit_minutes' => (int) $policy['execution_limit_minutes']] : []);
     }
 }

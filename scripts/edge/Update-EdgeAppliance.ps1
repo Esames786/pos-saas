@@ -251,7 +251,7 @@ if ($LASTEXITCODE -eq 0) { [System.IO.File]::WriteAllText($planFile, ($planJson 
 Stop-EdgeAuthorityWorker
 if (-not $NoServices -and (Test-Path $planFile)) {
     $startArgs = @{ Action = $(if ($ReRegisterServices) { 'Register' } else { 'Start' }); PlanFile = $planFile }
-    if ($ReRegisterServices) { $startArgs['ServiceAccount'] = $ServiceAccount }
+    if ($ReRegisterServices) { $startArgs['ServiceAccount'] = $ServiceAccount; $startArgs['InstallRoot'] = $InstallRoot }   # 0.9.1: + the SYSTEM self-heal helper
     if ($NoGateway) { $startArgs['NoGateway'] = $true }
     & (Join-Path $scriptDir 'Register-EdgeServices.ps1') @startArgs
 }

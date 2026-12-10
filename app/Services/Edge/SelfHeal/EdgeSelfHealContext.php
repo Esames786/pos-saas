@@ -110,11 +110,29 @@ class EdgeSelfHealContext
         return $root !== null ? $root . DIRECTORY_SEPARATOR . 'heal' : storage_path('app' . DIRECTORY_SEPARATOR . 'edge-selfheal');
     }
 
-    private static function mysqlControl(?EdgeMySqlInstance $instance, EdgeSelfHealDb $db, ?string $problem): EdgeMySqlControl
+    /**
+     * auto on an installed appliance: 'helper' when this process is NOT elevated (the 2-minute task runs as LOCAL SERVICE; every
+     * privileged step is a request to the SYSTEM helper), 'service' (direct sc.exe + mysqld --initialize) when it IS elevated - the
+     * attended setup's --force-check / --ensure-durability, run from the verified package by an administrator.
+     */
+    public static function controlMode(?EdgeMySqlInstance $instance): string
     {
         $mode = (string) config('edge.self_heal.mysql_control', 'auto');
-        if ($mode === 'auto') {
-            $mode = ($instance !== null && DIRECTORY_SEPARATOR === '\\' && EdgeApplianceLayout::dataRoot() !== null) ? 'service' : 'none';
+        if ($mode !== 'auto') {
+            return $mode;
+        }
+        if ($instance === null || DIRECTORY_SEPARATOR !== '\\' || EdgeApplianceLayout::dataRoot() === null) {
+            return 'none';
+        }
+
+        return EdgeSystemTools::isElevated() ? 'service' : 'helper';
+    }
+
+    private static function mysqlControl(?EdgeMySqlInstance $instance, EdgeSelfHealDb $db, ?string $problem): EdgeMySqlControl
+    {
+        $mode = self::controlMode($instance);
+        if ($mode === 'helper') {
+            return new EdgeHelperMySqlControl(EdgeSelfHealHelperClient::fromConfig(), $db->port());
         }
         if ($mode === 'service' && $instance !== null) {
             try {

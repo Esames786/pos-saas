@@ -25,4 +25,24 @@ final class EdgeSystemTools
     {
         return '"' . self::path($exe) . '"';
     }
+
+    private static ?bool $elevated = null;
+
+    /**
+     * Does this process run with a High or System integrity level (an elevated administrator, or SYSTEM)? The attended setup does;
+     * the scheduled self-heal (LOCAL SERVICE) and a UAC-filtered developer token do not. Cached for the process.
+     */
+    public static function isElevated(): bool
+    {
+        if (self::$elevated !== null) {
+            return self::$elevated;
+        }
+        if (DIRECTORY_SEPARATOR !== '\\') {
+            return self::$elevated = function_exists('posix_geteuid') && posix_geteuid() === 0;
+        }
+        @exec(self::quoted('whoami.exe') . ' /groups /fo csv /nh 2>NUL', $out, $code);
+
+        // S-1-16-12288 High Mandatory Level, S-1-16-16384 System Mandatory Level
+        return self::$elevated = $code === 0 && preg_match('/"S-1-16-(12288|16384)"/', implode("\n", $out)) === 1;
+    }
 }

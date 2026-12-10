@@ -103,6 +103,15 @@ class EdgeSelfHealService
         }
         try {
             return $this->runLocked();
+        } catch (EdgeSelfHealHelperUnavailable $e) {
+            // detection needed the SYSTEM helper (MySQL down: is the service running?) and it did not answer - never a guess
+            Log::warning('[edge-selfheal] waiting for the self-heal helper', ['detail' => mb_substr($e->getMessage(), 0, 200)]);
+            try {
+                $this->touchCheck(['result' => 'waiting', 'detail' => mb_substr($e->getMessage(), 0, 160)]);
+            } catch (Throwable) {
+            }
+
+            return $this->out('waiting', 3, $this->ctx->state->heal()['phase'], mb_substr($e->getMessage(), 0, 190));
         } catch (Throwable $e) {
             Log::error('[edge-selfheal] unexpected failure', ['error' => mb_substr($this->scrub($e->getMessage()), 0, 300)]);
 
@@ -409,7 +418,7 @@ class EdgeSelfHealService
         $this->ctx->state->put($values);
     }
 
-    /** Non-secret facts for the health report (cached by the self-heal, which runs as SYSTEM on the appliance). */
+    /** Non-secret facts for the health report (cached by the self-heal; on the appliance the helper answers the service facts). */
     private function facts(): array
     {
         $facts = ['mysql_control' => $this->ctx->mysql->mode(), 'checked_at' => $this->now->toIso8601String(), 'recovery_configured' => null, 'fast_startup_off' => null];
@@ -417,7 +426,7 @@ class EdgeSelfHealService
             $facts['recovery_configured'] = $this->ctx->mysql->recoveryConfigured();
         } catch (Throwable) {
         }
-        if ($this->ctx->mysql->mode() === 'service') {
+        if (in_array($this->ctx->mysql->mode(), ['service', 'helper'], true)) {
             $facts['fast_startup_off'] = self::fastStartupOff();
         }
 
@@ -465,6 +474,8 @@ class EdgeSelfHealService
             return $this->finish();
         } catch (EdgeSelfHealFailure $e) {
             return $this->fail($e);
+        } catch (EdgeSelfHealHelperUnavailable $e) {
+            return $this->fail(EdgeSelfHealFailure::waiting($e->getMessage()));
         } catch (Throwable $e) {
             return $this->fail(EdgeSelfHealFailure::retry('unexpected: ' . $e->getMessage()));
         }
@@ -617,6 +628,11 @@ class EdgeSelfHealService
             $this->ctx->state->bookmark('escalated_from_schema', true);
         }
         $inst = $this->requireInstance();
+        if ($this->ctx->mysql instanceof EdgeHelperMySqlControl) {
+            $this->moveAsideThroughHelper($inst, $this->ctx->mysql);
+
+            return;
+        }
         $broken = $this->bm('broken_path');
         if ($broken === null) {
             $broken = $inst->newBrokenPath($this->now);
@@ -654,6 +670,35 @@ class EdgeSelfHealService
         }
         $this->registerKept(['kind' => self::KIND_DATADIR, 'path' => $broken]);
         Log::warning('[edge-selfheal] data folder moved aside', ['to' => $broken]);
+    }
+
+    /**
+     * moving_aside on the appliance (LOCAL SERVICE): the SYSTEM helper stops MySQL, chooses mysql-data-broken-<time> and renames the
+     * folder; asked again after a power cut it answers the folder it already moved. Nothing is renamed by this process.
+     */
+    private function moveAsideThroughHelper(EdgeMySqlInstance $inst, EdgeHelperMySqlControl $mysql): void
+    {
+        $known = $this->bm('broken_path');
+        if ($known !== null && is_dir((string) $known) && ! is_dir($inst->datadir)) {
+            $this->registerKept(['kind' => self::KIND_DATADIR, 'path' => (string) $known]);   // moved already (resume)
+
+            return;
+        }
+        if (! $this->bm('recovery_suspended', false)) {
+            $mysql->suspendRecovery();
+            $this->ctx->state->bookmark('recovery_suspended', true);
+        }
+        $this->ctx->state->bookmark('mysql_stopped', true);
+        $broken = $mysql->moveDataAside();
+        if ($broken === null) {
+            $this->ctx->state->bookmark('broken_path', null);       // nothing to move (the folder was already gone)
+            $this->ctx->state->bookmark('datadir_was_missing', true);
+
+            return;
+        }
+        $this->ctx->state->bookmark('broken_path', $broken);
+        $this->registerKept(['kind' => self::KIND_DATADIR, 'path' => $broken]);
+        Log::warning('[edge-selfheal] data folder moved aside by the helper', ['to' => $broken]);
     }
 
     /** The lighter path: every Edge table into <db>_broken_<ts> (same server). false = not feasible here. */
@@ -734,6 +779,18 @@ class EdgeSelfHealService
             return;
         }
         $inst = $this->requireInstance();
+        if (! $this->bm('init_done', false) && $this->ctx->mysql instanceof EdgeHelperMySqlControl) {
+            // the appliance: the SYSTEM helper builds the folder (init file, Edge user from appliance.env, new root password into
+            // selfheal.env - nothing secret passes through this LOCAL SERVICE process). It rebuilds a half-built folder only when it
+            // started that folder itself (its marker file) and refuses any other existing data folder.
+            if (! $this->bm('recovery_suspended', false)) {
+                $this->ctx->mysql->suspendRecovery();
+                $this->ctx->state->bookmark('recovery_suspended', true);
+            }
+            $this->ctx->state->bookmark('init_started', true);
+            $this->ctx->mysql->initialiseDataFolder();
+            $this->ctx->state->bookmark('init_done', true);
+        }
         if (! $this->bm('init_done', false)) {
             if (is_dir($inst->datadir)) {
                 // Only a half-built folder from THIS heal's own earlier --initialize may be removed (the original is safe aside).
@@ -1006,6 +1063,15 @@ class EdgeSelfHealService
     private function fail(EdgeSelfHealFailure $e): array
     {
         $h = $this->ctx->state->heal();
+        if ($e->waiting) {
+            // The SYSTEM helper does not answer: the step is neither skipped nor failed. The phase stays as it is (like a power cut
+            // mid-heal) and the next 2-minute run resumes it; no clean-up (that would be helper requests too), no back-off.
+            $detail = mb_substr($this->scrub($e->getMessage()), 0, 190);
+            $this->ctx->state->put(['result' => 'waiting', 'detail' => $detail]);
+            Log::warning('[edge-selfheal] waiting for the self-heal helper', ['phase' => $h['phase'], 'detail' => $detail]);
+
+            return $this->out('waiting', 3, $h['phase'], $detail, $h['kind'], null, $h['heal_id']);
+        }
         $moved = $this->movedAnything();
         try {
             if ($this->bm('recovery_suspended', false) && ($this->bm('init_done', false) || ! $moved)) {
@@ -1096,12 +1162,17 @@ class EdgeSelfHealService
         $keepN = max(1, (int) config('edge.self_heal.keep_broken', 2));
         $deleted = [];
         $left = [];
+        $viaHelper = [];
         $provenKept = 0;
         foreach ($kept as $k) {
             // unproven artefacts (a heal that stopped, a folder renamed by hand) are never deleted and take no "newest N" slot
             if (($k['own_data_proven'] ?? false) !== true || $provenKept < $keepN) {
                 $provenKept += ($k['own_data_proven'] ?? false) === true ? 1 : 0;
                 $left[] = $k;
+                continue;
+            }
+            if (($k['kind'] ?? '') === self::KIND_DATADIR && $this->ctx->mysql instanceof EdgeHelperMySqlControl) {
+                $viaHelper[] = $k;   // the folders belong to SYSTEM: the helper deletes them (datadir.prune_broken)
                 continue;
             }
             try {
@@ -1117,6 +1188,21 @@ class EdgeSelfHealService
             } catch (Throwable $e) {
                 $left[] = $k;
                 Log::warning('[edge-selfheal] could not delete an old broken artefact', ['what' => $k['path'] ?? $k['schema'] ?? '?', 'error' => mb_substr($e->getMessage(), 0, 120)]);
+            }
+        }
+        if ($viaHelper !== [] && $this->ctx->mysql instanceof EdgeHelperMySqlControl) {
+            try {
+                $gone = $this->ctx->mysql->pruneBroken(array_map(fn ($k) => (string) $k['path'], $viaHelper));
+            } catch (Throwable $e) {
+                $gone = [];
+                Log::warning('[edge-selfheal] the helper did not prune old broken folders', ['error' => mb_substr($e->getMessage(), 0, 120)]);
+            }
+            foreach ($viaHelper as $k) {
+                if (in_array((string) $k['path'], $gone, true)) {
+                    $deleted[] = (string) $k['path'];
+                } else {
+                    $left[] = $k;
+                }
             }
         }
         $this->ctx->state->put(['kept' => $left]);

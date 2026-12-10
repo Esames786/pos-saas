@@ -256,7 +256,7 @@ class EdgeSelfHealServiceTest extends TestCase
         $this->assertSame(['Stop', 'Start'], $this->writerActions());
         $exclude = explode(',', $this->writerCalls[0][array_search('-Exclude', $this->writerCalls[0], true) + 1]);
         sort($exclude);
-        $this->assertSame(['BingooEdgeGateway', 'BingooEdgeHeartbeat', 'BingooEdgeSelfHeal', 'BingooEdgeWeb1'], $exclude);
+        $this->assertSame(['BingooEdgeGateway', 'BingooEdgeHeartbeat', 'BingooEdgeSelfHeal', 'BingooEdgeSelfHealHelper', 'BingooEdgeWeb1'], $exclude);
         $this->assertStringNotContainsString('PrintAgent', json_encode($this->writerCalls));
 
         // child steps in order: schema -> Cloud pull -> health; CHECK TABLE twice (detect + verify)
@@ -628,6 +628,88 @@ class EdgeSelfHealServiceTest extends TestCase
         $this->assertCount(4, $this->state->heal()['kept']);
     }
 
+    // ── privilege split: on the appliance the self-heal runs as LOCAL SERVICE and the helper does the privileged steps ──
+
+    /** @return array{0: FakeHelperClient, 1: TestableSelfHealService} */
+    private function helperMode(): array
+    {
+        $helper = new FakeHelperClient($this->root, $this->db);
+        $this->writers = new EdgeWriterTaskControl('helper', $this->root . '/gateway/service-plan.json', function (array $cmd, int $timeout): array {
+            $this->writerCalls[] = $cmd;
+
+            return [0, '', ''];
+        }, $helper);
+
+        return [$helper, $this->service(new \App\Services\Edge\SelfHeal\EdgeHelperMySqlControl($helper, $helper->port))];
+    }
+
+    public function test_on_the_appliance_every_privileged_step_is_a_helper_action(): void
+    {
+        [$helper, $svc] = $this->helperMode();
+        try {
+            $this->db->census = [1, 2, 0];
+            $this->own->capture = ['ok' => true, 'file' => 'capture-h.enc', 'counts' => ['outbox_unsynced' => 1, 'credentials' => 2, 'local_customers' => 0], 'unreadable_tables' => []];
+            $this->crashMarker();
+            $r = $this->heal(svc: $svc);
+
+            $this->assertSame(['healed', 0], [$r['result'], $r['exit_code']], json_encode($r));
+            $this->assertSame(['tasks.stop_writers', 'mysql.suspend_recovery', 'datadir.move_aside', 'datadir.initialize', 'mysql.start', 'mysql.restore_recovery', 'tasks.start_writers'],
+                array_values(array_filter($helper->calls, fn ($a) => $a !== 'mysql.status')), 'nothing privileged runs in this process');
+            $this->assertSame(0, $svc->initialised, 'mysqld --initialize is the helper\'s, never this process\'s');
+            $this->assertSame(['mysql-data-broken-20261210100000'], $this->brokenFolders());
+            $this->assertSame('OLD-DATA', file_get_contents($this->root . '/mysql-data-broken-20261210100000/bingoo_edge_unit/sales_orders.ibd'));
+            $this->assertFileDoesNotExist($this->root . '/config/selfheal.env', 'this process never writes (or reads) the root password');
+            $this->assertSame([[PHP_BINARY, base_path('artisan'), 'edge:local:print-worker', '--stop', '--stop-wait=20']], $this->writerCalls, 'only the cooperative stop runs here (no Register-EdgeServices from a LOCAL SERVICE process)');
+            $this->assertSame(['edge:local:db-init', 'edge:local:bootstrap-pull', 'edge:local:health', 'edge:local:journal'], $this->runner->calls);
+        } finally {
+            $helper->close();
+        }
+    }
+
+    public function test_a_helper_that_does_not_answer_makes_the_heal_wait_then_it_resumes_where_it_stopped(): void
+    {
+        [$helper, $svc] = $this->helperMode();
+        try {
+            $this->own->capture = ['ok' => true, 'file' => 'capture-w.enc', 'counts' => ['outbox_unsynced' => 0, 'credentials' => 0, 'local_customers' => 0], 'unreadable_tables' => []];
+            $this->crashMarker();
+            $helper->unavailableOn['datadir.move_aside'] = 1;
+            $r = $this->heal(svc: $svc);
+
+            $this->assertSame(['waiting', 3], [$r['result'], $r['exit_code']], json_encode($r));
+            $this->assertStringContainsString('self-heal helper not running', $r['detail']);
+            $h = $this->state->heal();
+            $this->assertSame('moving_aside', $h['phase'], 'not failed: the step is not skipped, it waits');
+            $this->assertSame(0, (int) $h['attempts'], 'a missing helper is not a failed attempt (no back-off)');
+            $this->assertDirectoryExists($this->root . '/mysql-data/bingoo_edge_unit', 'nothing moved');
+            $this->assertSame([], $this->brokenFolders());
+
+            $r = $this->heal(atSeconds: 120, svc: $svc);
+            $this->assertSame('healed', $r['result'], json_encode($r));
+            $this->assertSame(['moving_aside', 'initialising', 'schema', 'pulling_cloud', 'restoring_own_data', 'verifying', 'done'], $this->state->phaseNames(), 'resumed at the step that waited');
+            $this->assertSame(['mysql-data-broken-20261210100000'], $this->brokenFolders());
+        } finally {
+            $helper->close();
+        }
+    }
+
+    public function test_an_invalid_helper_answer_is_a_failed_step_never_trusted(): void
+    {
+        [$helper, $svc] = $this->helperMode();
+        try {
+            $this->own->capture = ['ok' => true, 'file' => 'capture-i.enc', 'counts' => ['outbox_unsynced' => 0, 'credentials' => 0, 'local_customers' => 0], 'unreadable_tables' => []];
+            $this->crashMarker();
+            $helper->invalidOn['datadir.move_aside'] = 1;
+            $r = $this->heal(svc: $svc);
+
+            $this->assertSame('failed', $r['result'], json_encode($r));
+            $this->assertStringContainsString('invalid helper response', $r['detail']);
+            $this->assertTrue($this->state->heal()['retryable']);
+            $this->assertDirectoryExists($this->root . '/mysql-data/bingoo_edge_unit');
+        } finally {
+            $helper->close();
+        }
+    }
+
     public static function package(string $hash, int $revision): array
     {
         return ['manifest' => ['manifest_hash' => $hash, 'config_revision' => $revision, 'snapshot_uuid' => 'snap-' . $hash, 'tenant_id' => 1, 'branch_id' => 2], 'sections' => ['menu' => ['rows' => []]]];
@@ -953,5 +1035,100 @@ final class FixedKeyProvider implements EdgeBackupKeyProvider
         }
 
         return str_repeat('k', 32);
+    }
+}
+
+/**
+ * The SYSTEM helper as the self-heal sees it, with the helper's effects done on the temp folders: a real TCP listener stands for
+ * MySQL (the helper control probes the port), move_aside renames the data folder, initialize creates a fresh one. unavailableOn
+ * makes an action time out like a helper that is not running; invalidOn returns what the client returns for a bad answer.
+ */
+final class FakeHelperClient extends \App\Services\Edge\SelfHeal\EdgeSelfHealHelperClient
+{
+    public array $calls = [];
+
+    public array $unavailableOn = [];
+
+    public array $invalidOn = [];
+
+    public int $port;
+
+    /** @var resource|null */
+    private $server = null;
+
+    private string $state = 'running';
+
+    public function __construct(private readonly string $root, private readonly FakeHealDb $db)
+    {
+        parent::__construct($root . '/state/helper');
+        $this->server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        $this->port = (int) substr((string) strrchr((string) stream_socket_get_name($this->server, false), ':'), 1);
+    }
+
+    public function close(): void
+    {
+        if (is_resource($this->server)) {
+            fclose($this->server);
+        }
+        $this->server = null;
+    }
+
+    public function status(): ?array
+    {
+        return ['v' => 1, 'beat_at' => gmdate('Y-m-d\TH:i:s\Z')];
+    }
+
+    public function call(string $action, int $timeoutSeconds, array $params = []): array
+    {
+        $this->calls[] = $action;
+        if (($this->unavailableOn[$action] ?? 0) > 0) {
+            $this->unavailableOn[$action]--;
+            throw new \App\Services\Edge\SelfHeal\EdgeSelfHealHelperUnavailable('self-heal helper not running (' . $action . ' not picked up within 20 s)');
+        }
+        if (($this->invalidOn[$action] ?? 0) > 0) {
+            $this->invalidOn[$action]--;
+
+            return ['ok' => false, 'result' => [], 'error' => 'invalid helper response'];
+        }
+        $ok = fn (array $r = []) => ['ok' => true, 'result' => $r, 'error' => null];
+        $data = $this->root . DIRECTORY_SEPARATOR . 'mysql-data';
+        switch ($action) {
+            case 'mysql.status':
+                return $ok(['state' => $this->state, 'recovery_configured' => true]);
+            case 'mysql.stop':
+                $this->close();
+                $this->state = 'stopped';
+                $this->db->reachable = false;
+
+                return $ok(['state' => 'stopped', 'killed' => false]);
+            case 'mysql.start':
+                if ($this->server === null) {
+                    $this->server = stream_socket_server('tcp://127.0.0.1:' . $this->port, $errno, $errstr);
+                }
+                $this->state = 'running';
+                $this->db->reachable = true;
+                $this->db->errorKind = null;
+
+                return $ok(['state' => 'running']);
+            case 'datadir.move_aside':
+                if (! is_dir($data)) {
+                    return $ok(['missing' => true]);
+                }
+                $this->call('mysql.stop', 60);
+                array_pop($this->calls);
+                $broken = $data . '-broken-20261210100000';
+                rename($data, $broken);
+
+                return $ok(['broken_path' => EdgeMySqlInstance::norm($broken)]);
+            case 'datadir.initialize':
+                mkdir($data, 0777, true);
+                $this->db->freshServer();
+
+                return $ok(['initialized' => true, 'datadir' => $data, 'root_password_file' => 'C:\\ProgramData\\BingooEdge\\config\\selfheal.env']);
+            case 'tasks.stop_writers':
+                return $ok(['stopped' => ['BingooEdgePrintWorker', 'BingooEdgeSyncSender'], 'missing' => []]);
+            default:
+                return $ok();
+        }
     }
 }

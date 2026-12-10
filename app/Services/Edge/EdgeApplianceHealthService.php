@@ -544,7 +544,7 @@ class EdgeApplianceHealthService
      */
     private function integrity(array &$problems): array
     {
-        $out = ['self_heal' => null, 'mysql_ini' => null, 'broken_kept' => [], 'kept_snapshots' => null];
+        $out = ['self_heal' => null, 'mysql_ini' => null, 'broken_kept' => [], 'kept_snapshots' => null, 'helper' => null];
         try {
             $h = (new \App\Services\Edge\SelfHeal\EdgeSelfHealState(new EdgeAuthorityStateFile()))->heal();
             $facts = is_array($h['facts'] ?? null) ? $h['facts'] : [];
@@ -565,7 +565,7 @@ class EdgeApplianceHealthService
                 $problems[] = 'Database self-repair ' . ($h['result'] === 'unsafe' ? 'stopped to protect unsynced data' : 'failed') . ': ' . $h['detail']
                     . ($h['next_retry_at'] ? ' (retries ' . $h['next_retry_at'] . ')' : ' - a person is needed');
             } elseif ($h['phase'] !== null && $h['phase'] !== 'done') {
-                $problems[] = 'The local database is being repaired (' . $h['phase'] . ').';
+                $problems[] = 'The local database is being repaired (' . $h['phase'] . ')' . ($h['result'] === 'waiting' ? ' - waiting: ' . $h['detail'] : '') . '.';
             } elseif (($h['action_needed'] ?? null) !== null && ($h['rebuilt_at'] ?? null) !== null && Carbon::parse((string) $h['rebuilt_at'])->gt(now()->subDays(7))) {
                 $problems[] = 'After the database repair on ' . $h['rebuilt_at'] . ': ' . $h['action_needed'];   // shown for a week
             }
@@ -596,6 +596,7 @@ class EdgeApplianceHealthService
         } catch (Throwable $e) {
             $out['mysql_ini'] = ['error' => mb_substr($e->getMessage(), 0, 120)];
         }
+        $out['helper'] = $this->selfHealHelper($problems);
         try {
             $snaps = app(\App\Services\Edge\SelfHeal\EdgeKeptSnapshotStore::class)->listing();
             $out['kept_snapshots'] = ['count' => count($snaps), 'newest_kept_at' => $snaps[0]['kept_at'] ?? null, 'newest_config_revision' => $snaps[0]['config_revision'] ?? null];
@@ -603,6 +604,43 @@ class EdgeApplianceHealthService
         }
 
         return $out;
+    }
+
+    /**
+     * 0.9.1 privilege split — the SYSTEM self-heal helper's own heartbeat (<state dir>\helper\helper-status.json, non-secret). Expected
+     * on an installed appliance whose service plan carries the helper; a missing / silent / refusing helper means the database can
+     * be checked but not repaired. Reads one small file; asks the helper nothing.
+     */
+    private function selfHealHelper(array &$problems): ?array
+    {
+        try {
+            $gw = EdgeApplianceLayout::gatewayDir();
+            $planFile = $gw !== null ? $gw . DIRECTORY_SEPARATOR . 'service-plan.json' : null;
+            $raw = $planFile !== null && is_file($planFile) ? (string) file_get_contents($planFile) : '';
+            $plan = json_decode(preg_replace('/^\xEF\xBB\xBF/', '', $raw) ?? $raw, true);
+            $expected = is_array($plan) && is_array($plan['self_heal_helper'] ?? null) && DIRECTORY_SEPARATOR === '\\';
+            $s = \App\Services\Edge\SelfHeal\EdgeSelfHealHelperClient::fromConfig()->status();
+            if (! $expected && $s === null) {
+                return null;
+            }
+            $beat = is_array($s) && isset($s['beat_at']) ? strtotime((string) $s['beat_at']) : false;
+            $age = $beat !== false ? max(0, time() - $beat) : null;
+            $busy = is_array($s) && ! empty($s['busy']);
+            $staleAfter = 60 * max(2, (int) config('edge.self_heal.helper_stale_minutes', 5));
+            $running = $age !== null && ($age <= $staleAfter || ($busy && $age <= 1800));   // a long initialise beats only at its start
+            $out = ['expected' => $expected, 'running' => $running, 'beat_at' => $s['beat_at'] ?? null, 'age_seconds' => $age,
+                'acl_ok' => $s['acl_ok'] ?? null, 'refused' => $s['refused'] ?? null, 'busy' => $s['busy'] ?? null, 'version' => $s['version'] ?? null];
+            if ($expected && ! empty($s['refused'])) {
+                $problems[] = 'The database self-repair helper refused to run (' . mb_substr((string) $s['refused'], 0, 160) . ') - run the Bingoo Edge setup (update) once as administrator.';
+            } elseif ($expected && ! $running) {
+                $problems[] = 'The database self-repair helper (' . EdgeSupervisionPlan::SELF_HEAL_HELPER_TASK . ') is not running' . ($out['beat_at'] ? ' since ' . $out['beat_at'] : '')
+                    . ' - a broken database is found but not repaired; run the Bingoo Edge setup (update) once as administrator.';
+            }
+
+            return $out;
+        } catch (Throwable $e) {
+            return ['error' => mb_substr($e->getMessage(), 0, 120)];
+        }
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

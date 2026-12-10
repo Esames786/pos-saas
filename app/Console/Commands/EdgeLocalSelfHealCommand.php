@@ -2,8 +2,10 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Edge\SelfHeal\EdgeHelperMySqlControl;
 use App\Services\Edge\SelfHeal\EdgeMySqlControl;
 use App\Services\Edge\SelfHeal\EdgeMySqlIni;
+use App\Services\Edge\SelfHeal\EdgeSelfHealHelperUnavailable;
 use App\Services\Edge\SelfHeal\EdgeSelfHealContext;
 use App\Services\Edge\SelfHeal\EdgeSelfHealDb;
 use App\Services\Edge\SelfHeal\EdgeSelfHealIntegrityProbe;
@@ -16,7 +18,8 @@ use Throwable;
 /**
  * EDGE 0.9.1 SELF-HEAL (W3) — the Branch Server checks its own database and rebuilds it when it is broken.
  *
- *   edge:local:self-heal --if-needed       the 2-minute SYSTEM task: exits in seconds when healthy; repairs when needed
+ *   edge:local:self-heal --if-needed       the 2-minute task (LOCAL SERVICE; privileged steps go to the SYSTEM helper): exits in
+ *                                          seconds when healthy; repairs when needed
  *   edge:local:self-heal --check-only      detect only, change nothing (exit 2 = a repair is needed)
  *   edge:local:self-heal --force-check     the installer: a full CHECK TABLE now, repair if it fails (before the schema upgrade)
  *   edge:local:self-heal --force           an operator: rebuild now even if everything looks fine (own-data safety still applies)
@@ -99,6 +102,21 @@ class EdgeLocalSelfHealCommand extends Command
         $ctx = EdgeSelfHealContext::fromConfig();
         $ini = EdgeSelfHealContext::iniPath();
         $out = ['ini' => $ini, 'changed' => false, 'missing_before' => [], 'restarted' => false, 'result' => 'ok', 'detail' => null];
+        if ($ctx->mysql instanceof EdgeHelperMySqlControl) {
+            // not elevated (LOCAL SERVICE): my.ini belongs to the administrators - the SYSTEM helper edits it (mysql.ensure_durability)
+            try {
+                $r = $ctx->mysql->ensureDurability();
+            } catch (EdgeSelfHealHelperUnavailable $e) {
+                $out['result'] = 'waiting';
+                $out['detail'] = mb_substr($e->getMessage(), 0, 190);
+
+                return $this->finishDurability($out, 3);
+            }
+            $out = array_merge($out, ['changed' => $r['changed'], 'missing_before' => $r['missing_before'], 'restarted' => $r['restarted'],
+                'result' => $r['ok'] ? 'ok' : 'error', 'detail' => $r['error'], 'via' => 'helper']);
+
+            return $this->finishDurability($out, $r['ok'] ? self::SUCCESS : self::FAILURE);
+        }
         try {
             if (! is_file($ini)) {
                 $out['result'] = 'skipped';

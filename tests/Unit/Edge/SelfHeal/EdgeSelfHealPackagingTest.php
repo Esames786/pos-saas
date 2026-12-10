@@ -20,11 +20,11 @@ class EdgeSelfHealPackagingTest extends TestCase
         return str_replace("\r\n", "\n", (string) file_get_contents(base_path('scripts/edge/' . $rel)));
     }
 
-    public function test_the_plan_adds_the_heartbeat_loop_as_a_least_privilege_worker_and_one_system_self_heal_task(): void
+    public function test_the_plan_runs_every_php_task_least_privilege_and_only_the_powershell_helper_as_system(): void
     {
         config(['app.role' => 'branch_server']);
         $plan = new EdgeSupervisionPlan();
-        $tasks = $plan->tasks('C:\\php\\php.exe', 'C:\\Program Files\\Bingoo Edge\\app');
+        $tasks = $plan->tasks('C:\\php\\php.exe', 'C:\\Program Files\\Bingoo Edge');
         $byName = array_column($tasks, null, 'name');
 
         $hb = $byName[EdgeSupervisionPlan::HEARTBEAT_TASK] ?? null;
@@ -33,15 +33,29 @@ class EdgeSelfHealPackagingTest extends TestCase
         $this->assertSame('continuous', $hb['kind']);
         $this->assertFalse($hb['startup_db_retry'], 'it beats with the database down');
         foreach ($tasks as $t) {
-            $this->assertStringNotContainsStringIgnoringCase('SYSTEM', (string) ($t['principal'] ?? ''), $t['name'] . ' runs least-privilege');
-            $this->assertNotSame('edge:local:self-heal', $t['artisan_command'] ?? null, 'the SYSTEM task is never among the workers');
+            $this->assertSame(['NT AUTHORITY\\LOCAL SERVICE', 'limited'], [$t['principal'], $t['run_level']], $t['name'] . ' runs least-privilege');
         }
 
-        $sh = $plan->selfHeal('C:\\php\\php.exe', 'C:\\Program Files\\Bingoo Edge\\app');
-        $this->assertSame(EdgeSupervisionPlan::SELF_HEAL_TASK, $sh['name']);
-        $this->assertSame('"C:\\Program Files\\Bingoo Edge\\app' . DIRECTORY_SEPARATOR . 'artisan" edge:local:self-heal --if-needed', $sh['arguments']);
-        $this->assertSame(['NT AUTHORITY\\SYSTEM', 'highest', 'at_startup', 'periodic', 2], [$sh['principal'], $sh['run_level'], $sh['trigger'], $sh['kind'], $sh['repeat_minutes']]);
+        // privilege split: the 2-minute self-heal is an ordinary LOCAL SERVICE task now
+        $sh = $byName[EdgeSupervisionPlan::SELF_HEAL_TASK] ?? null;
+        $this->assertNotNull($sh);
+        $this->assertSame('"C:\\Program Files\\Bingoo Edge' . DIRECTORY_SEPARATOR . 'artisan" edge:local:self-heal --if-needed', $sh['arguments']);
+        $this->assertSame(['at_startup', 'periodic', 2, 180], [$sh['trigger'], $sh['kind'], $sh['repeat_minutes'], $sh['execution_limit_minutes']]);
         $this->assertFalse($sh['startup_db_retry'], 'it does not wait for MySQL');
+
+        // ... and the ONE SYSTEM task runs no PHP: System32 PowerShell + one script in the admin-only <install root>\selfheal
+        $h = $plan->selfHealHelper('C:\\Program Files\\Bingoo Edge', 'C:\\ProgramData\\BingooEdge', $tasks);
+        $this->assertSame(EdgeSupervisionPlan::SELF_HEAL_HELPER_TASK, $h['name']);
+        $this->assertSame(['powershell', 'NT AUTHORITY\\SYSTEM', 'highest', 'at_startup', 'continuous', 999], [$h['kind_of_process'], $h['principal'], $h['run_level'], $h['trigger'], $h['kind'], $h['restart_count']]);
+        $this->assertSame('C:\\Program Files\\Bingoo Edge\\selfheal', $h['install_dir']);
+        $this->assertSame('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\\Program Files\\Bingoo Edge\\selfheal\\Invoke-EdgeSelfHealHelper.ps1"', $h['arguments']);
+        $this->assertArrayNotHasKey('artisan_command', $h);
+        $this->assertSame([
+            'v' => 1, 'data_root' => 'C:\\ProgramData\\BingooEdge', 'ipc_dir' => 'C:\\ProgramData\\BingooEdge\\state\\helper', 'mysql_service' => 'BingooEdgeMySQL',
+            'appliance_env' => 'C:\\ProgramData\\BingooEdge\\config\\appliance.env', 'selfheal_env' => 'C:\\ProgramData\\BingooEdge\\config\\selfheal.env',
+            'writer_tasks' => ['BingooEdgePrintWorker', 'BingooEdgeSyncSender', 'BingooEdgeAuthorityWorker', 'BingooEdgeBackup', 'BingooEdgeUpdater'],
+            'keep_broken' => 2, 'poll_ms' => 1500,
+        ], $h['config'], 'never the web backends, the heartbeat loop or the self-heal itself');
 
         $hard = $plan->hardening();
         $this->assertSame(['name' => 'BingooEdgeMySQL', 'failure_reset_seconds' => 86400, 'failure_actions' => 'restart/5000/restart/10000/restart/30000', 'failure_flag' => 1], $hard['mysql_service']);
@@ -69,9 +83,57 @@ class EdgeSelfHealPackagingTest extends TestCase
             $cmd = $calls[0];
             $this->assertSame(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'], array_slice($cmd, 0, 6));
             $this->assertStringEndsWith('Register-EdgeServices.ps1', $cmd[6]);
-            $this->assertSame(['-Action', 'Stop', '-PlanFile', $plan, '-StopWaitSeconds', '20', '-Exclude', 'BingooEdgeGateway,BingooEdgeSelfHeal,BingooEdgeWeb1,BingooEdgeHeartbeat'], array_slice($cmd, 7));
+            $this->assertSame(['-Action', 'Stop', '-PlanFile', $plan, '-StopWaitSeconds', '20', '-Exclude', 'BingooEdgeGateway,BingooEdgeSelfHeal,BingooEdgeSelfHealHelper,BingooEdgeWeb1,BingooEdgeHeartbeat'], array_slice($cmd, 7));
             $this->assertSame('none', (new EdgeWriterTaskControl('none'))->mode());
             $this->assertSame(['ok' => true, 'detail' => 'no supervised tasks on this machine', 'stopped' => []], (new EdgeWriterTaskControl('none'))->stop());
+        } finally {
+            @unlink($plan);
+        }
+    }
+
+    public function test_the_writer_control_in_helper_mode_stops_cooperatively_then_asks_the_helper(): void
+    {
+        $plan = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'e10s3-plan-' . bin2hex(random_bytes(3)) . '.json';
+        file_put_contents($plan, json_encode(['tasks' => [
+            ['name' => 'BingooEdgePrintWorker', 'artisan_command' => 'edge:local:print-worker'],
+            ['name' => 'BingooEdgeAuthorityWorker', 'artisan_command' => 'edge:local:authority-worker'],
+            ['name' => 'BingooEdgeSelfHeal', 'artisan_command' => 'edge:local:self-heal'],
+            ['name' => 'BingooEdgeBackup', 'artisan_command' => 'edge:local:backup'],
+        ]]));
+        $helper = new class extends \App\Services\Edge\SelfHeal\EdgeSelfHealHelperClient
+        {
+            public array $calls = [];
+
+            public function __construct()
+            {
+                parent::__construct('unused');
+            }
+
+            public function call(string $action, int $timeoutSeconds, array $params = []): array
+            {
+                $this->calls[] = $action;
+                if ($action === 'tasks.start_writers') {
+                    throw new \App\Services\Edge\SelfHeal\EdgeSelfHealHelperUnavailable('self-heal helper not running (tasks.start_writers not picked up within 20 s)');
+                }
+
+                return ['ok' => true, 'result' => ['stopped' => ['BingooEdgePrintWorker', 'BingooEdgeAuthorityWorker', 'BingooEdgeBackup'], 'missing' => []], 'error' => null];
+            }
+        };
+        try {
+            $exec = [];
+            $w = new EdgeWriterTaskControl('helper', $plan, function (array $cmd) use (&$exec) {
+                $exec[] = array_slice($cmd, 2);
+
+                return [0, '', ''];
+            }, $helper);
+            $r = $w->stop();
+            $this->assertTrue($r['ok']);
+            $this->assertSame(['BingooEdgePrintWorker', 'BingooEdgeAuthorityWorker', 'BingooEdgeBackup'], $r['stopped']);
+            $this->assertSame([['edge:local:print-worker', '--stop', '--stop-wait=20'], ['edge:local:authority-worker', '--stop']], $exec,
+                'the workers finish their job first (same account, no privilege)');
+            $this->assertSame(['tasks.stop_writers'], $helper->calls, 'the task stop itself is the helper\'s, by the names in its own helper.json');
+            $this->expectException(\App\Services\Edge\SelfHeal\EdgeSelfHealHelperUnavailable::class);
+            $w->start();
         } finally {
             @unlink($plan);
         }
@@ -90,25 +152,41 @@ class EdgeSelfHealPackagingTest extends TestCase
 
     public function test_every_touched_script_is_pure_ascii(): void
     {
-        foreach (['Register-EdgeServices.ps1', 'Update-EdgeAppliance.ps1', 'wizard/BingooEdgeWizard.psm1', 'wizard/Start-BingooEdgeWizard.ps1', 'Install-EdgeAppliance.ps1'] as $rel) {
+        foreach (['Register-EdgeServices.ps1', 'Update-EdgeAppliance.ps1', 'wizard/BingooEdgeWizard.psm1', 'wizard/Start-BingooEdgeWizard.ps1', 'Install-EdgeAppliance.ps1', 'selfheal/Invoke-EdgeSelfHealHelper.ps1'] as $rel) {
             $bytes = (string) file_get_contents(base_path('scripts/edge/' . $rel));
             $this->assertSame(0, preg_match('/[^\x09\x0A\x0D\x20-\x7E]/', $bytes), $rel . ' is pure ASCII (Windows PowerShell 5.1 reads it as ANSI)');
         }
     }
 
-    public function test_register_only_ever_registers_the_exact_self_heal_command_as_system_and_hardens_mysql_when_elevated(): void
+    public function test_register_installs_only_the_locked_down_powershell_helper_as_system_and_hardens_mysql_when_elevated(): void
     {
         $s = $this->script('Register-EdgeServices.ps1');
-        preg_match('/function Register-EdgeSelfHealTask\b.*?\n}\n/s', $s, $m);
+        $this->assertStringNotContainsString('Register-EdgeSelfHealTask', $s, 'no PHP task runs as SYSTEM any more');
+        $this->assertSame(1, substr_count($s, "-UserId 'NT AUTHORITY\\SYSTEM'"), 'exactly one SYSTEM principal in the whole script');
+        preg_match('/function Install-EdgeSelfHealHelper\b.*?\n}\n/s', $s, $m);
         $fn = $m[0] ?? '';
         $this->assertNotSame('', $fn);
-        $this->assertStringContainsString("\$expected = '\"' + \$launcher + '\" edge:local:self-heal --if-needed'", $fn);
-        $this->assertStringContainsString('if ([string]$t.arguments -ne $expected) { throw', $fn);
-        $this->assertStringContainsString('if ([string]$t.executable -ne $php) { throw', $fn);
         $this->assertStringContainsString("New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest", $fn);
+        $this->assertStringContainsString("\$ps = Join-Path \$env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'", $fn, 'System32 PowerShell, never the plan\'s PHP');
+        $this->assertStringContainsString("\$src = Join-Path \$PSScriptRoot 'selfheal\\Invoke-EdgeSelfHealHelper.ps1'", $fn, 'the script comes from this package, not from the plan');
+        $this->assertStringContainsString("\$layout = Get-Content -LiteralPath \$layoutFile -Raw | ConvertFrom-Json", $fn, 'the data root comes from appliance.json');
+        $this->assertStringContainsString("if ([string]\$h.install_dir -ne \$dir) { throw", $fn);
+        $this->assertStringContainsString("-or \$planNames -notcontains \$w) {", $fn, 'writer names are checked against this plan');
+        $this->assertStringContainsString("Invoke-EdgeIcacls \$dir /inheritance:r /grant:r \"\$(\$SidSystem):(OI)(CI)F\" \"\$(\$SidAdmins):(OI)(CI)F\" \"\$(\$SidUsers):(OI)(CI)RX\"", $fn);
+        $this->assertLessThan(strpos($fn, 'Copy-Item -LiteralPath $src'), strpos($fn, 'Invoke-EdgeIcacls $dir /inheritance:r'), 'the folder is locked before the script is copied in');
         $this->assertStringContainsString('-MultipleInstances IgnoreNew', $fn);
-        $this->assertStringNotContainsString('Grant-EdgeTaskControl', $fn, 'the service account gets no run/stop right on the SYSTEM task');
+        $this->assertStringContainsString('-RestartCount 999', $fn);
+        $this->assertStringNotContainsString('Grant-EdgeTaskControl $', $fn, 'the service account gets no run/stop right on the SYSTEM task');
         $this->assertStringContainsString("throw 'Refusing to register Edge services as SYSTEM", $s, 'the workers still refuse SYSTEM');
+        preg_match('/function Set-EdgeSelfHealDataFolders\b.*?\n}\n/s', $s, $m);
+        $data = $m[0] ?? '';
+        $this->assertStringContainsString("Invoke-EdgeIcacls \$state /inheritance:r /grant:r \"\$(\$SidSystem):(OI)(CI)F\" \"\$(\$SidAdmins):(OI)(CI)F\" \"\$(\$sid):(RX,WD,AD)\"", $data, 'the service account cannot rename the state folder');
+        $this->assertStringContainsString("Invoke-EdgeIcacls \$ipc /grant \"\$(\$sid):(OI)(CI)(IO)M\"", $data);
+        preg_match('/function Set-EdgeMySqlFolderAcl\b.*?\n}\n/s', $s, $m);
+        $this->assertStringContainsString("OpenSubKey('SYSTEM\\CurrentControlSet\\Services\\' + \$svc)", $m[0] ?? '', 'MySQL paths from the service manager');
+        $this->assertStringContainsString("'Install-EdgeSelfHealHelper'", "'" . (preg_match('/elseif \(-not \(Test-EdgeIsAdmin\)\).*?else \{ \$helperInstalled = (Install-EdgeSelfHealHelper) \$helper \}/s', $s, $mm) ? $mm[1] : '') . "'", 'installed only when elevated');
+        $this->assertStringContainsString("InstallRoot = \$InstallRoot }", $this->script('Install-EdgeAppliance.ps1'));
+        $this->assertStringContainsString("\$startArgs['InstallRoot'] = \$InstallRoot", $this->script('Update-EdgeAppliance.ps1'));
 
         preg_match('/function Set-EdgeHardening\b.*?\n}\n/s', $s, $m);
         $hard = $m[0] ?? '';
@@ -171,7 +249,7 @@ class EdgeSelfHealPackagingTest extends TestCase
         if (DIRECTORY_SEPARATOR !== '\\') {
             $this->markTestSkipped('Windows PowerShell only');
         }
-        $files = array_map(fn ($rel) => base_path('scripts/edge/' . $rel), ['Register-EdgeServices.ps1', 'Update-EdgeAppliance.ps1', 'wizard/BingooEdgeWizard.psm1', 'wizard/Start-BingooEdgeWizard.ps1']);
+        $files = array_map(fn ($rel) => base_path('scripts/edge/' . $rel), ['Register-EdgeServices.ps1', 'Update-EdgeAppliance.ps1', 'wizard/BingooEdgeWizard.psm1', 'wizard/Start-BingooEdgeWizard.ps1', 'Install-EdgeAppliance.ps1', 'selfheal/Invoke-EdgeSelfHealHelper.ps1']);
         $ps = '$n = 0; foreach ($f in $args) { $t = $null; $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$t, [ref]$e); '
             . 'foreach ($x in $e) { $n++; Write-Output ("{0}:{1} {2}" -f $f, $x.Extent.StartLineNumber, $x.Message) } }; Write-Output ("ERRORS=" + $n)';
         $quoted = implode(' ', array_map(fn ($f) => "'" . str_replace("'", "''", $f) . "'", $files));
