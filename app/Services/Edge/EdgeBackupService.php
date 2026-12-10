@@ -2,12 +2,15 @@
 
 namespace App\Services\Edge;
 
+use App\Services\Edge\SelfHeal\EdgeJournal;
+use App\Services\Edge\SelfHeal\EdgeTolerantTableReader;
 use App\Support\EdgeRuntime;
-use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 /**
  * OFFLINE EDGE PRODUCTIZATION — the appliance's encrypted local BACKUP authority (portable across machine loss).
@@ -26,12 +29,34 @@ use RuntimeException;
  * What is captured (recoverable, NOT re-derivable from Cloud): the binding, local users, local sales, the
  * sync OUTBOX (un-synced sales), the operational baseline, and the cutover audit. The config catalog
  * (products/…) is excluded — a replacement box re-derives it from the Cloud bootstrap BEFORE restore.
+ *
+ * 0.9.1 SELF-HEAL (10 Dec 2026, a local InnoDB table broke and the hourly backup died reading it):
+ *  - the snapshot reads TABLE BY TABLE (EdgeTolerantTableReader): one unreadable table is skipped and recorded
+ *    (`unreadable_tables` in the manifest, audit status `partial`), the rest is still backed up; a non-transient read
+ *    failure writes the K5 heal request `<state dir>/heal.request` so the self-heal looks at the database;
+ *  - prune never deletes the newest COMPLETE backup (a run of partial backups cannot push the last good one out);
+ *  - after the backup, the K6 journal is maintained (seeded/re-seeded from the DB when needed, compacted when due) —
+ *    best-effort, never fails the backup.
  */
 class EdgeBackupService
 {
     public const FORMAT = 'edge-backup-v2';
     public const CONN = 'tenant';
-    private const CIPHER = 'aes-256-gcm';
+
+    public const STATUS_COMPLETED = 'completed';
+    public const STATUS_PARTIAL = 'partial';
+
+    /** The K5 heal request file name inside EdgeAuthorityStateFile::directory(). */
+    public const HEAL_REQUEST_FILE = 'heal.request';
+
+    /**
+     * Tables backed up only PARTLY: [column, value] — the rows the appliance itself created. Cloud-derived rows of the
+     * same table come back from the bootstrap/config refresh and are neither captured nor deleted by a restore.
+     */
+    public const TABLE_FILTERS = [
+        'customers' => ['edge_origin', 'local'],          // PHASE 4 offline add-customer (customer_uuid identity)
+        'customer_addresses' => ['edge_origin', 'local'], // addresses added at the till (address_uuid identity)
+    ];
 
     /**
      * Recoverable local-state tables, PARENTS-BEFORE-CHILDREN for a clean FK-coherent restore.
@@ -44,7 +69,12 @@ class EdgeBackupService
     public const TABLES = [
         'edge_local_meta',
         'edge_local_user_credentials',
+        // 0.9.1: appliance-written rows the census had missed (docs/design/EDGE_BACKUP_STATE_CENSUS.md).
+        'customers',                       // local-origin rows only (TABLE_FILTERS) — parent of sales_orders.customer_id
+        'customer_addresses',              // local-origin rows only (TABLE_FILTERS)
+        'manager_approvals',               // offline manager approvals — parent of sales_orders / lines / cancellations
         'shifts',                          // money: open shift + cash reconciliation
+        'cash_count_lines',                // money: shift-close denomination count (source = the shift)
         'restaurant_table_sessions',       // dine-in: active table sessions
         'edge_local_table_reservations',   // dine-in: table reservations (+ customer carry-over)
         'sales_orders',                    // sales incl. held/draft (status='held', is_draft)
@@ -52,6 +82,7 @@ class EdgeBackupService
         'sale_payments',
         'kot_batches',                     // KOT state (reprint correctness)
         'kot_batch_lines',
+        'sales_order_line_cancellations',  // KOT item cancellations (after kot_batches + lines; manager approval + reason)
         'print_jobs',                      // local print queue + printed history (no duplicate print)
         'edge_local_print_deliveries',     // Edge print delivery state
         'edge_operational_stock_baselines',
@@ -96,18 +127,29 @@ class EdgeBackupService
         $dir = $this->dir();
         $lock = $this->acquireLock($dir); // single writer — a concurrent run defers rather than corrupts
         try {
-            [$tables, $counts] = $this->snapshot();
-            $binding = $this->binding();
+            $startedAt = now();
+            $read = $this->snapshot();
+            $tables = $read['tables'];
+            $counts = $read['counts'];
+            $unreadable = $read['unreadable'];
+            if ($read['corruption'] !== []) {
+                // K5: a table the database could not read is a reason to look at it — the self-heal decides.
+                $this->requestHeal('BACKUP_TABLE_UNREADABLE: ' . implode(', ', $read['corruption']), $unreadable);
+            }
+            $binding = $this->binding($tables);
             $checksum = hash('sha256', json_encode($tables));
 
             $payload = [
                 'format_version' => self::FORMAT,
                 'software_version' => (string) config('edge.app_version'),
                 'schema_generation' => (string) config('edge.config_schema'),
-                'created_at' => now()->toIso8601String(),
+                'created_at' => $startedAt->toIso8601String(),
                 'binding' => $binding,
                 'checksum' => $checksum,
                 'table_counts' => $counts,
+                // 0.9.1: what could NOT be read (table => short error) and whether all tables came from one snapshot.
+                'unreadable_tables' => $unreadable,
+                'consistent' => $read['consistent'],
                 'tables' => $tables,
             ];
 
@@ -136,17 +178,107 @@ class EdgeBackupService
                 'checksum' => $checksum,
                 'size_bytes' => (int) filesize($final),
                 'table_counts' => $counts,
-                'status' => 'completed',
+                'status' => $unreadable === [] ? self::STATUS_COMPLETED : self::STATUS_PARTIAL,
             ];
-            DB::connection(self::CONN)->table('edge_local_backups')->insert(array_merge((array) $row, [
-                'table_counts' => json_encode($counts), 'created_at' => now(), 'updated_at' => now(),
-            ]));
+            $row->unreadable_tables = $unreadable;
+            try {
+                DB::connection(self::CONN)->table('edge_local_backups')->insert(array_merge(array_diff_key((array) $row, ['unreadable_tables' => true]), [
+                    'table_counts' => json_encode($counts), 'created_at' => now(), 'updated_at' => now(),
+                ]));
+                $this->prune();
+            } catch (Throwable $e) {
+                // The verified file is already on disk; a broken audit table must not lose it (restore scans the folder).
+                if ($unreadable === []) {
+                    throw $e;
+                }
+                Log::warning('[edge-backup] audit row not written for a partial backup', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+            }
 
-            $this->prune();
+            $this->maintainJournal();
 
             return $row;
         } finally {
             $this->releaseLock($lock);
+        }
+    }
+
+    /**
+     * Backup files in the backup folder, NEWEST first (by the timestamp in the name, then mtime). The folder — not the
+     * audit table — is the truth here, so a heal can find backups when the local DB is gone.
+     *
+     * @return list<string>
+     */
+    public function backupFiles(): array
+    {
+        $dir = rtrim((string) config('edge.backup.path'), DIRECTORY_SEPARATOR . '/');
+        if ($dir === '' || ! is_dir($dir)) {
+            return [];
+        }
+        $files = glob($dir . DIRECTORY_SEPARATOR . 'edge-backup-*.enc') ?: [];
+        usort($files, function (string $a, string $b) {
+            $byName = strcmp(basename($b), basename($a));
+
+            return $byName !== 0 ? $byName : ((int) @filemtime($b) <=> (int) @filemtime($a));
+        });
+
+        return array_values($files);
+    }
+
+    /** The K5 heal request file path (state dir from EdgeAuthorityStateFile). */
+    public static function healRequestPath(): string
+    {
+        return (new EdgeAuthorityStateFile())->directory() . DIRECTORY_SEPARATOR . self::HEAL_REQUEST_FILE;
+    }
+
+    /**
+     * Write `<state dir>/heal.request` (atomic temp + fsync + rename; non-secret: reason, time, table errors). An existing
+     * request is kept as the first reason and this one appended, so nothing that asked for a heal is lost.
+     */
+    public function requestHeal(string $reason, array $detail = []): void
+    {
+        try {
+            $path = self::healRequestPath();
+            $dir = dirname($path);
+            if (! is_dir($dir) && ! @mkdir($dir, 0770, true) && ! is_dir($dir)) {
+                throw new RuntimeException('cannot create ' . $dir);
+            }
+            $existing = is_file($path) ? (json_decode((string) @file_get_contents($path), true) ?: []) : [];
+            $doc = [
+                'v' => 1,
+                'requested_at' => $existing['requested_at'] ?? now()->toIso8601String(),
+                'requested_by' => $existing['requested_by'] ?? 'backup',
+                'reason' => $existing['reason'] ?? mb_substr($reason, 0, 190),
+                'updates' => array_slice(array_merge((array) ($existing['updates'] ?? []), [[
+                    'at' => now()->toIso8601String(), 'by' => 'backup', 'reason' => mb_substr($reason, 0, 190),
+                    'tables' => array_map(fn ($v) => mb_substr((string) $v, 0, 190), $detail),
+                ]]), -10),
+            ];
+            $tmp = $path . '.' . getmypid() . '.' . bin2hex(random_bytes(4)) . '.tmp';
+            $h = @fopen($tmp, 'wb');
+            if ($h === false) {
+                throw new RuntimeException('cannot write ' . $tmp);
+            }
+            fwrite($h, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+            fflush($h);
+            @fsync($h);
+            fclose($h);
+            if (! @rename($tmp, $path)) {
+                @unlink($tmp);
+                throw new RuntimeException('cannot replace ' . $path);
+            }
+            Log::warning('[edge-backup] heal requested', ['reason' => mb_substr($reason, 0, 190)]);
+        } catch (Throwable $e) {
+            Log::error('[edge-backup] could not write the heal request', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+        }
+    }
+
+    /** K6 journal upkeep after a backup: seed/re-seed from the DB when needed, compact when due. Never fails the backup. */
+    private function maintainJournal(): void
+    {
+        try {
+            app(EdgeJournal::class)->maintain();
+        } catch (Throwable $e) {
+            Log::warning('[edge-journal] maintenance after backup failed', ['error' => mb_substr($e->getMessage(), 0, 300)]);
         }
     }
 
@@ -181,16 +313,13 @@ class EdgeBackupService
             throw new RuntimeException('BACKUP_UNSUPPORTED: unrecognised backup format.');
         }
 
-        // Resolve the recovery wrapping key for the key_id this backup was sealed under (throws if unknown).
-        $wrappingKey = $this->keys->wrappingKey((string) ($envelope['key_id'] ?? ''));
-
+        // Resolve the recovery wrapping key for the key_id this backup was sealed under (throws if unknown), then decrypt.
         try {
-            $dek = base64_decode((new Encrypter($wrappingKey, self::CIPHER))->decryptString((string) $envelope['wrapped_dek']), true);
-            if ($dek === false || strlen($dek) !== 32) {
-                throw new RuntimeException('bad dek');
+            $plain = $this->crypto()->open((string) ($envelope['key_id'] ?? ''), (string) ($envelope['wrapped_dek'] ?? ''), (string) ($envelope['payload'] ?? ''));
+        } catch (RuntimeException $e) {
+            if (! str_starts_with($e->getMessage(), 'ENVELOPE_CORRUPT')) {
+                throw $e; // BACKUP_KEY_UNKNOWN / BACKUP_KEY_INVALID from the key provider — unchanged
             }
-            $plain = (new Encrypter($dek, self::CIPHER))->decryptString((string) $envelope['payload']);
-        } catch (\Throwable $e) {
             // A tampered/truncated ciphertext, or the wrong recovery key, fails the authenticated-encryption MAC.
             throw new RuntimeException('BACKUP_CORRUPT: the backup could not be decrypted (tampered, partial, or wrong recovery key).');
         }
@@ -205,22 +334,22 @@ class EdgeBackupService
         return $payload;
     }
 
-    /** Encrypt the payload: random DEK encrypts the data; the recovery key wraps the DEK. */
+    /** Encrypt the payload: random DEK encrypts the data; the recovery key wraps the DEK (EdgeRecoveryEnvelope). */
     private function seal(array $payload): string
     {
-        $dek = random_bytes(32);
-        $cipherPayload = (new Encrypter($dek, self::CIPHER))->encryptString(json_encode($payload));
-
-        $keyId = $this->keys->currentKeyId();
-        $wrappingKey = $this->keys->wrappingKey($keyId);
-        $wrappedDek = (new Encrypter($wrappingKey, self::CIPHER))->encryptString(base64_encode($dek));
+        $sealed = $this->crypto()->seal(json_encode($payload));
 
         return json_encode([
             'format_version' => self::FORMAT,
-            'key_id' => $keyId,
-            'wrapped_dek' => $wrappedDek,
-            'payload' => $cipherPayload,
+            'key_id' => $sealed['key_id'],
+            'wrapped_dek' => $sealed['wrapped_dek'],
+            'payload' => $sealed['payload'],
         ]);
+    }
+
+    private function crypto(): EdgeRecoveryEnvelope
+    {
+        return new EdgeRecoveryEnvelope($this->keys);
     }
 
     private function verifyFile(string $path, string $expectedChecksum): void
@@ -232,44 +361,77 @@ class EdgeBackupService
         }
     }
 
-    /** @return array{0: array<string,array>, 1: array<string,int>} */
+    /**
+     * Consistent REPEATABLE-READ snapshot, read table by table (EdgeTolerantTableReader): an unreadable table is skipped
+     * and reported instead of aborting the whole backup.
+     *
+     * @return array{tables: array<string, list<array<string,mixed>>>, counts: array<string,int>, unreadable: array<string,string>, corruption: list<string>, consistent: bool}
+     */
     private function snapshot(): array
     {
-        $conn = DB::connection(self::CONN);
+        $read = $this->tableReader()->read(self::readPlan(self::TABLES));
 
-        return $conn->transaction(function () use ($conn) {   // consistent REPEATABLE-READ snapshot
-            $tables = [];
-            $counts = [];
-            foreach (self::TABLES as $table) {
-                if (! Schema::connection(self::CONN)->hasTable($table)) {
-                    continue;
-                }
-                $query = $conn->table($table);
-                if (Schema::connection(self::CONN)->hasColumn($table, 'id')) {
-                    $query->orderBy('id');
-                }
-                $rows = $query->get()->map(fn ($r) => (array) $r)->all();
-                $tables[$table] = $rows;
-                $counts[$table] = count($rows);
-            }
-
-            return [$tables, $counts];
-        });
+        return [
+            'tables' => $read['tables'],
+            'counts' => $read['counts'],
+            'unreadable' => $read['unreadable'],
+            'corruption' => $read['corruption'],
+            'consistent' => $read['consistent'],
+        ];
     }
 
-    private function binding(): array
+    /**
+     * The read plan for the given backup tables: table => row filter (TABLE_FILTERS; a filtered table whose filter column
+     * does not exist on this schema is skipped, never read whole).
+     *
+     * @param  list<string>  $tables
+     * @return array<string, null|\Closure>
+     */
+    public static function readPlan(array $tables): array
     {
-        $meta = DB::connection(self::CONN)->table('edge_local_meta')->first();
+        $plan = [];
+        foreach ($tables as $table) {
+            $filter = self::TABLE_FILTERS[$table] ?? null;
+            if ($filter === null) {
+                $plan[$table] = null;
+                continue;
+            }
+            [$column, $value] = $filter;
+            $plan[$table] = function ($query) use ($table, $column, $value) {
+                if (! Schema::connection(self::CONN)->hasColumn($table, $column)) {
+                    $query->whereRaw('1 = 0');
+
+                    return;
+                }
+                $query->where($column, $value);
+            };
+        }
+
+        return $plan;
+    }
+
+    /** Test seam: the reader the snapshot uses. */
+    protected function tableReader(): EdgeTolerantTableReader
+    {
+        return new EdgeTolerantTableReader(self::CONN);
+    }
+
+    /** The binding from the snapshot's own edge_local_meta row (no second read of a possibly broken DB). */
+    private function binding(array $tables): array
+    {
+        $meta = isset($tables['edge_local_meta'][0]) ? (object) $tables['edge_local_meta'][0] : null;
         if ($meta === null) {
             return [];
         }
 
         return [
-            'tenant_id' => $meta->tenant_id !== null ? (int) $meta->tenant_id : null,
-            'branch_id' => $meta->branch_id !== null ? (int) $meta->branch_id : null,
+            'tenant_id' => ($meta->tenant_id ?? null) !== null ? (int) $meta->tenant_id : null,
+            'branch_id' => ($meta->branch_id ?? null) !== null ? (int) $meta->branch_id : null,
             'device_uuid' => $meta->device_uuid ?? null,
-            'activation_epoch' => $meta->activation_epoch !== null ? (int) $meta->activation_epoch : null,
+            'activation_epoch' => ($meta->activation_epoch ?? null) !== null ? (int) $meta->activation_epoch : null,
             'source_revision' => $meta->source_revision ?? null,
+            // 0.9.1: who held authority when this copy was taken (decides whether a merge restore brings back operational state).
+            'authority_state' => $meta->authority_state ?? null,
         ];
     }
 
@@ -305,12 +467,16 @@ class EdgeBackupService
         @fclose($handle);
     }
 
-    /** Keep the most recent N backups; never delete the last known-good. */
+    /** Keep the most recent N backups; never delete the last known-good (the newest COMPLETE backup). */
     private function prune(): void
     {
         $keep = max(1, (int) config('edge.backup.retention', 24));
+        $lastGood = DB::connection(self::CONN)->table('edge_local_backups')->where('status', self::STATUS_COMPLETED)->max('id');
         $stale = DB::connection(self::CONN)->table('edge_local_backups')->orderByDesc('id')->skip($keep)->take(1000)->get();
         foreach ($stale as $row) {
+            if ($lastGood !== null && (int) $row->id === (int) $lastGood) {
+                continue;
+            }
             if (is_file($row->path)) {
                 @unlink($row->path);
             }

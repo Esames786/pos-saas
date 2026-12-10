@@ -275,7 +275,9 @@ class EdgeBackupRestoreMySqlTest extends MySqlTenantTestCase
     {
         $inBackup = $this->seedOutboxSale();       // captured by the backup (so the failing insert is reached)
         $backup = $this->backups()->backup();
-        $liveExtra = $this->seedOutboxSale();      // a live row NOT in the backup
+        // A live row NOT in the backup. 0.9.1: acknowledged — an UNSYNCED one would make the restore refuse up front
+        // (RESTORE_WOULD_DROP_UNSYNCED, proved below) and the mid-apply failure would never be reached.
+        $liveExtra = $this->seedOutboxSale(EdgeSyncOutbox::STATE_ACKNOWLEDGED);
 
         // A restore service whose edge_sync_outbox insert throws mid-apply.
         $failing = new class(app(EdgeBackupService::class)) extends EdgeRestoreService {
@@ -297,6 +299,28 @@ class EdgeBackupRestoreMySqlTest extends MySqlTenantTestCase
         // Rollback preserved the ENTIRE pre-restore state — nothing half-restored.
         $this->assertNotNull(EdgeSyncOutbox::where('sale_uuid', $inBackup->sale_uuid)->first());
         $this->assertNotNull(EdgeSyncOutbox::where('sale_uuid', $liveExtra->sale_uuid)->first(), 'the live row survived the aborted restore');
+    }
+
+    /** 0.9.1 (10 Dec finding C4): the all-or-nothing restore never deletes an unsynced event written after the backup. */
+    public function test_the_all_or_nothing_restore_refuses_to_drop_an_unsynced_event_the_backup_does_not_hold(): void
+    {
+        $inBackup = $this->seedOutboxSale();
+        $backup = $this->backups()->backup();
+        $later = $this->seedOutboxSale(); // pending, written AFTER the backup
+
+        try {
+            $this->restore()->restore($backup->path, $this->branchId);
+            $this->fail('a restore that would delete an unsynced event must be refused');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('RESTORE_WOULD_DROP_UNSYNCED', $e->getMessage());
+        }
+        $this->assertSame(EdgeSyncOutbox::STATE_PENDING, EdgeSyncOutbox::where('sale_uuid', $later->sale_uuid)->value('state'), 'nothing was changed');
+        $this->assertNotNull(EdgeSyncOutbox::where('sale_uuid', $inBackup->sale_uuid)->first());
+
+        // The merge mode keeps BOTH: the backup's event (already present) and the later one (never deleted).
+        $merged = $this->restore()->merge($this->backups()->decodeAndVerify($backup->path)['tables']);
+        $this->assertSame(['existing' => 1], $merged['counts']['edge_sync_outbox']);
+        $this->assertSame(2, EdgeSyncOutbox::whereIn('sale_uuid', [$inBackup->sale_uuid, $later->sale_uuid])->count());
     }
 
     public function test_sequential_backups_release_the_single_writer_lock(): void
