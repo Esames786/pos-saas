@@ -144,7 +144,11 @@ $app = Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        // EDGE 0.9.1 self-heal (owner rule: no screen ends in an error for a reason the system can fix): on a Branch Server, an
+        // /edge/local request hit by a local database outage (down, or tables missing while a heal rebuilds it) gets the plain
+        // "Branch Server is repairing itself" notice built from the state file - never a 500 or a stack. Null = normal handling
+        // (Cloud, other paths, genuine SQL errors).
+        $exceptions->render(fn (\Throwable $e, \Illuminate\Http\Request $request) => \App\Services\Edge\SelfHeal\EdgeLocalRepairNotice::respond($e, $request));
     })->create();
 
 // P4 WINDOWS APPLIANCE — configuration storage OUTSIDE the versioned runtime. The appliance launcher (and the

@@ -1,12 +1,19 @@
 {{-- W1 (Team 1): the Branch Server sign-in, in the Online light look (Dreams POS tokens: #F7F7F7 page, white card, gold primary).
      Self-contained: inline CSS + inline icon; the packaged Bootstrap 5.3.8 loads through the local asset route only when it is
-     enabled on this appliance. No external URL, no font import (works with NO Internet). --}}
+     enabled on this appliance. No external URL, no font import (works with NO Internet).
+     0.9.1 self-heal: with $repair (EdgeLocalRepairNotice::view(), built from the state file only) the card shows the plain
+     "Branch Server is repairing itself" notice INSTEAD of the form - no login without a database - and the page refreshes itself. --}}
 <!doctype html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+@isset($repair)
+    <meta http-equiv="refresh" content="{{ $repair['needs_help'] ? 60 : 20 }}">
+    <title>Bingoo Edge — Branch Server repairing</title>
+@else
     <title>Bingoo Edge — Local Login</title>
+@endisset
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23CAA23F'/%3E%3Cpath d='M18 14h17c8 0 13 4 13 10 0 4-2 7-6 8 5 1 8 5 8 10 0 7-6 12-15 12H18z' fill='%23fff'/%3E%3C/svg%3E">
 @if(\App\Http\Controllers\Edge\EdgeLocalAssetController::available())
     <link rel="stylesheet" href="{{ \App\Http\Controllers\Edge\EdgeLocalAssetController::url('css/bootstrap.min.css') }}">
@@ -27,9 +34,21 @@
         button[aria-busy=true] { opacity:.7; cursor:progress; }
         .err { background:#f8d7da; border:1px solid #f1aeb5; color:#842029; padding:.55rem .8rem; border-radius:6px; font-size:.85rem; margin-bottom:1rem; }
         .foot { margin-top:1rem; font-size:.75rem; color:#6c757d; text-align:center; }
+        .note { background:#fff8e6; border:1px solid #f1d58a; color:#7a5a00; padding:.6rem .8rem; border-radius:6px; font-size:1rem; margin-bottom:.75rem; }
+        p.line { margin:.45rem 0; color:#212B36; font-size:.95rem; }
     </style>
 </head>
 <body>
+@isset($repair)
+    <div class="card" role="status" id="edge-repair-notice" data-phase="{{ $repair['phase'] ?? '' }}" data-step="{{ $repair['step'] ?? '' }}">
+        <div class="brand"><span class="mark" aria-hidden="true">B</span><h1>Bingoo Edge</h1></div>
+        <p class="sub">Branch Server</p>
+        <div class="{{ $repair['needs_help'] ? 'err' : 'note' }}"><strong>{{ $repair['title'] }}</strong></div>
+        @foreach($repair['lines'] as $line)
+            <p class="line">{{ $line }}</p>
+        @endforeach
+    </div>
+@else
     <form class="card" method="POST" action="{{ url('/edge/local/login') }}" id="edge-login-form">
         @csrf
         <div class="brand"><span class="mark" aria-hidden="true">B</span><h1>Bingoo Edge</h1></div>
@@ -50,5 +69,6 @@
             b.setAttribute('aria-busy', 'true'); b.textContent = 'Signing in…';
         });
     </script>
+@endisset
 </body>
 </html>

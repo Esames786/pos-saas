@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Services\Edge\EdgeAuthorityService;
 use App\Services\Edge\EdgeHandbackOrchestrator;
 use App\Services\Edge\EdgeOfflineSwitchService;
+use App\Services\Edge\SelfHeal\EdgeLocalRepairNotice;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -55,12 +57,12 @@ class EdgeLocalAuthorityControlController extends Controller
     ) {
     }
 
-    public function switchOffline(Request $request): RedirectResponse|JsonResponse
+    public function switchOffline(Request $request): RedirectResponse|JsonResponse|Response
     {
         return $this->act($request, self::ACTION_SWITCH_OFFLINE);
     }
 
-    public function returnOnline(Request $request): RedirectResponse|JsonResponse
+    public function returnOnline(Request $request): RedirectResponse|JsonResponse|Response
     {
         return $this->act($request, self::ACTION_RETURN_ONLINE);
     }
@@ -81,7 +83,7 @@ class EdgeLocalAuthorityControlController extends Controller
         return response()->json($status)->header('Cache-Control', 'no-store, max-age=0');
     }
 
-    private function act(Request $request, string $action): RedirectResponse|JsonResponse
+    private function act(Request $request, string $action): RedirectResponse|JsonResponse|Response
     {
         $user = auth('tenant')->user();
         abort_unless($user !== null && $user->can(self::PERMISSION), 403,
@@ -138,6 +140,12 @@ class EdgeLocalAuthorityControlController extends Controller
 
             return $this->finish($request, $action, $user, true, 'ONLINE — authority handed back to the Cloud. Cashiers go back to the BINGOO Online POS and open a new shift there.', 'ok');
         } catch (RuntimeException $e) {
+            // 0.9.1 self-heal: a QueryException IS a RuntimeException - a database that went down (or is being rebuilt) is the
+            // plain repair notice, never "refused: SQLSTATE[...]". A switch recorded before is kept and finishes after the heal.
+            $repair = EdgeLocalRepairNotice::fromStateFile();
+            if ($repair->covers($e)) {
+                return $repair->toResponse($request);
+            }
             // The engine's own refusal, verbatim (e.g. "Handback refused — sync is not clean (pending 3, needs attention 0)").
             return $this->finish($request, $action, $user, false, ($action === self::ACTION_SWITCH_OFFLINE ? 'Switch to Offline refused: ' : 'Return to Online refused: ') . $e->getMessage(), 'refused');
         } finally {
