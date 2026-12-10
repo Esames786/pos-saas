@@ -219,6 +219,10 @@ Route::domain('{subdomain}.'.config('tenancy.tenant_base_domain'))
                     ->middleware('throttle:10,1')->name('tenant.offline-edge.detach');
                 Route::post('/settings/offline-edge/branches/{branch}/reattach', [OfflineEdgeController::class, 'reattach'])
                     ->middleware('throttle:10,1')->name('tenant.offline-edge.reattach');
+                // EDGE 0.9.1 (W8) — the branch's "Alert email" for Branch Server problems: OWNER-ONLY (its own route permission,
+                // granted to the Owner role only, AND the Detach permission in the controller — the same gate as Detach).
+                Route::post('/settings/offline-edge/branches/{branch}/alert-email', [OfflineEdgeController::class, 'alertEmail'])
+                    ->middleware('throttle:10,1')->name('tenant.offline-edge.alert-email');
             });
 
             // EDGE 0.9 (owner, 21 Nov 2026) — the two "Install Offline Counter" downloads are gated IN THE CONTROLLER by the ONE

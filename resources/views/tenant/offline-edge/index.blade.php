@@ -321,6 +321,16 @@
                                         <button class="btn btn-outline-primary btn-sm"><i class="ti ti-link me-1"></i>Re-attach</button>
                                     </form>
                                 @endif
+                                {{-- EDGE 0.9.1 (W8): Owner-only "Alert email" — who is told when this Branch Server has a problem. --}}
+                                @if($row['device'] && !empty($canDetach))
+                                    <form method="POST" action="{{ url('/settings/offline-edge/branches/' . $row['id'] . '/alert-email') }}" class="mt-2 small text-start border rounded p-2 edge-alert-email-form">
+                                        @csrf
+                                        <div class="fw-semibold">Alert email</div>
+                                        <div class="text-muted mb-1">We send one email if this Branch Server goes silent while the shop is open, or gets sick — and one when it is fine again. Up to 5 emails, separated by commas.</div>
+                                        <input type="text" name="alert_emails" maxlength="500" value="{{ $row['alert_emails'] ?? '' }}" class="form-control form-control-sm mb-1" placeholder="owner@example.com" aria-label="Alert email">
+                                        <button class="btn btn-outline-secondary btn-sm"><i class="ti ti-mail me-1"></i>Save</button>
+                                    </form>
+                                @endif
                                 @if($row['device'] && empty($securityOnly) && $win)
                                     <form method="POST" action="{{ url('/settings/offline-edge/devices/' . $row['device']->id . '/maintenance-window') }}" class="d-inline-flex align-items-center gap-1 mt-1 small">
                                         @csrf

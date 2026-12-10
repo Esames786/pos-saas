@@ -190,8 +190,10 @@ class OfflineEdgeController extends Controller
 
     public const DETACH_PERMISSION = 'tenant.offline-edge.detach';
     public const REATTACH_PERMISSION = 'tenant.offline-edge.reattach';
+    /** EDGE 0.9.1 (W8) — the branch's Branch Server "Alert email" field (route permission; the controller adds Detach's). */
+    public const ALERT_EMAIL_PERMISSION = 'tenant.offline-edge.alert-email';
     /** Granted to the Owner role ONLY (TenantProvisioner's Owner list; never copied to a template / demo role). */
-    public const OWNER_ONLY_PERMISSIONS = [self::DETACH_PERMISSION, self::REATTACH_PERMISSION];
+    public const OWNER_ONLY_PERMISSIONS = [self::DETACH_PERMISSION, self::REATTACH_PERMISSION, self::ALERT_EMAIL_PERMISSION];
     /** The word the Owner types to detach a Branch Server that is selling offline right now. */
     public const DETACH_TYPED_WORD = 'DETACH';
 
@@ -265,6 +267,38 @@ class OfflineEdgeController extends Controller
         }
 
         return $redirect;
+    }
+
+    /**
+     * EDGE 0.9.1 (W8) — the branch's "Alert email": who gets the Branch Server email (silent while the shop is open / sick /
+     * back to normal), besides EDGE_ALERT_EMAILS. Owner-only: the route permission AND Detach's (the same gate). Up to
+     * MAX_BRANCH_EMAILS addresses, comma / semicolon / space separated; empty removes them. Stored on branches.edge_alert_emails
+     * with the query builder — branches.updated_at is NOT touched, so no Branch Server config revision is minted. Audited.
+     */
+    public function alertEmail(Request $request, Branch $branch)
+    {
+        abort_unless((bool) auth('tenant')->user()?->can(self::DETACH_PERMISSION), 403, 'Permission denied.');
+        $data = $request->validate(['alert_emails' => ['nullable', 'string', 'max:500']]);
+        $raw = trim((string) ($data['alert_emails'] ?? ''));
+        $entries = $raw === '' ? [] : array_values(array_filter(preg_split('/[\s,;]+/', $raw) ?: [], fn ($e) => $e !== ''));
+        $emails = \App\Services\Edge\EdgeAlertWatchService::parseEmails($raw);
+        $max = \App\Services\Edge\EdgeAlertWatchService::MAX_BRANCH_EMAILS;
+        if (count($emails) !== count(array_unique(array_map('strtolower', $entries)))) {
+            return redirect($this->backTo())->withInput()->withErrors(['alert_emails' => 'One of the alert emails is not a valid email address.']);
+        }
+        if (count($emails) > $max) {
+            return redirect($this->backTo())->withInput()->withErrors(['alert_emails' => "At most {$max} alert emails per branch."]);
+        }
+        $value = $emails === [] ? null : implode(', ', $emails);
+        \Illuminate\Support\Facades\DB::connection('tenant')->table('branches')->where('id', (int) $branch->id)->update(['edge_alert_emails' => $value]);
+
+        \Illuminate\Support\Facades\Log::info('[edge-setup-audit] edge.branch.alert_emails_changed', [
+            'tenant_id' => app('tenant')->id, 'branch_id' => $branch->id, 'user_id' => (int) auth('tenant')->id(), 'count' => count($emails),
+        ]);
+
+        return redirect($this->backTo())->with('status', $value === null
+            ? 'Alert email removed for ' . $branch->name . '.'
+            : 'Alert email saved for ' . $branch->name . '. We email ' . $value . ' if its Branch Server goes silent while the shop is open, or gets sick — and again when it is fine.');
     }
 
     /**
@@ -643,6 +677,8 @@ class OfflineEdgeController extends Controller
                 'auto_takeover' => \App\Services\Edge\EdgeBootstrapService::autoTakeoverSetting($b),
                 // EDGE 0.9.1 — Healthy / Sick / Repairing / Silent since / Detached by / Unknown (only for a paired branch).
                 'server'        => $device ? self::serverStatus($leases->get($b->id), $names, $tz) : null,
+                // EDGE 0.9.1 (W8) — the branch's Alert email (Owner-only field; NULL until set, or before the migration).
+                'alert_emails'  => $b->getAttribute('edge_alert_emails'),
             ];
         });
 

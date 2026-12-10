@@ -108,6 +108,18 @@ return [
     ],
 
     /*
+    | EDGE 0.9.1 (W8) — the Branch Server EMAIL ALERT (Cloud only; `edge:alerts:watch`, every minute). One email per episode
+    | plus one "back to normal": SILENT = no heartbeat for silent_after_seconds while a shift is open or after a refused Online
+    | sale; SICK = the Branch Server reports a sick database for longer than sick_after_seconds. Recipients = `emails`
+    | (comma-separated, may be empty) ∪ each branch's Owner-only "Alert email" field on Settings → Offline Edge.
+    */
+    'alerts' => [
+        'emails'               => env('EDGE_ALERT_EMAILS', ''),
+        'silent_after_seconds' => (int) env('EDGE_ALERT_SILENT_AFTER_SECONDS', 120),
+        'sick_after_seconds'   => (int) env('EDGE_ALERT_SICK_AFTER_SECONDS', 60),
+    ],
+
+    /*
     | F2 — SUPPLIER FINANCE PARITY. The appliance holds a READ-ONLY warm projection of the Cloud's supplier finance
     | (suppliers + authoritative payable, open purchase bills, cash/bank accounts, chart + AP family, recent ledger
     | rows, the Edge events the Cloud already applied). It never posts AP / GL / cash-bank itself: it queues

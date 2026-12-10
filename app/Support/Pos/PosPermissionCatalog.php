@@ -150,7 +150,7 @@ final class PosPermissionCatalog
             'edge' => 'none — Cloud-only (the branch CA certificate download)',
             'online' => 'GET /settings/offline-edge/branches/{branch}/ca.crt — OfflineEdgeController@caCertificate',
         ],
-        // EDGE 0.9.1 (K2): tenant.offline-edge.detach / tenant.offline-edge.reattach are deliberately NOT catalogued — they are
+        // EDGE 0.9.1 (K2 + W8): tenant.offline-edge.detach / .reattach / .alert-email are deliberately NOT catalogued — they are
         // OWNER-ONLY Cloud controls (TenantProvisioner's Owner list + the deploy route-catalog sync to the Owner), never part of a
         // cashier / manager / finance template, and no Edge code checks them.
         'tenant.sales-orders.split-bill' => [

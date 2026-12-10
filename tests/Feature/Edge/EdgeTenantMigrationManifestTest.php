@@ -208,10 +208,11 @@ class EdgeTenantMigrationManifestTest extends TestCase
         // EDGE 0.9 stream C (21 Nov 2026): + add_edge_auto_takeover_to_branches (CLOUD_ONLY — the setting reaches the appliance in the payload).
         // KOT-CANCEL-CROSS-1 (28 Nov 2026): + add_kot_cancel_cross_and_line_sizes (EDGE_SCHEMA_SAFE — carried, not yet in the bootstrap list).
         // EDGE 0.9.1 self-heal K1/K2 (10 Dec 2026): + add_health_and_detach_to_edge_branch_authority_leases (CLOUD_ONLY — the appliance learns "detached" from the heartbeat response).
-        $this->assertSame(240, array_sum($counts), 'tree (173) + canonical pending (33) + post-99e9365 (6) + 025728d8 (3) + 59787ff6 exception (1) + H1 (1) + rehearsal chunks 1–8 (10) + chunks 9–11 (10) + Edge 0.9 auto-takeover (1) + KOT-CANCEL-CROSS-1 (1) + Edge 0.9.1 lease health/detach (1)');
+        // EDGE 0.9.1 W8 (10 Dec 2026): + add_edge_alert_state_and_branch_alert_emails (CLOUD_ONLY — the email alert is a Cloud command).
+        $this->assertSame(241, array_sum($counts), 'tree (173) + canonical pending (33) + post-99e9365 (6) + 025728d8 (3) + 59787ff6 exception (1) + H1 (1) + rehearsal chunks 1–8 (10) + chunks 9–11 (10) + Edge 0.9 auto-takeover (1) + KOT-CANCEL-CROSS-1 (1) + Edge 0.9.1 lease health/detach (1) + Edge 0.9.1 alert (1)');
         $this->assertSame(EdgeTenantMigrationManifest::EDGE_SCHEMA_SAFE, $m->classification('2026_11_28_000001_add_kot_cancel_cross_and_line_sizes'),
             'carried by the appliance; the bootstrap column list must not name these columns until every paired appliance has them');
-        $this->assertSame(33, $counts[EdgeTenantMigrationManifest::CLOUD_ONLY]);
+        $this->assertSame(34, $counts[EdgeTenantMigrationManifest::CLOUD_ONLY]);
         $this->assertSame(4, count(array_filter(['2026_11_02_000001_add_order_note_toggle', '2026_11_02_000002_order_note_toggle_default_off', '2026_11_11_000001_add_deal_heading_toggle', '2026_11_14_000001_add_customer_font_size_to_receipt_layouts'], fn ($n) => $m->classification($n) === EdgeTenantMigrationManifest::EDGE_REQUIRED)), 'the replicated receipt layout columns are EDGE_REQUIRED');
         $this->assertTrue($m->entry('2026_11_03_000003_let_a_purchase_bill_be_voided')['OWNER_REVIEW_REQUIRED'], 'ENUM MODIFY keeps owner review (owner, 15 Nov 2026)');
         $this->assertTrue($m->entry('2026_11_02_000002_order_note_toggle_default_off')['OWNER_REVIEW_REQUIRED'], 'a data rewrite keeps owner review (owner, 15 Nov 2026)');
