@@ -258,6 +258,8 @@ class EdgeSupervisionPlan
         $https = (int) config('edge.gateway.https_port', 443);
         $http = (int) config('edge.gateway.http_port', 80);
         $host = (string) config('edge.lan.hostname', 'bingoo-edge.local');
+        // F-2: a branch on a non-443 HTTPS port (e.g. 8443) must keep the port in the redirect, or the browser lands on :443.
+        $redirectHost = $https === 443 ? '$host' : '$host:' . $https;
 
         return <<<NGINX
 # Bingoo Edge — Branch Server TLS gateway (rendered by `edge:local:service-plan`; do not hand-edit — re-render).
@@ -280,7 +282,7 @@ http {
     server {
         listen {$http};
         server_name {$host} _;
-        return 301 https://\$host\$request_uri;
+        return 301 https://{$redirectHost}\$request_uri;
     }
     server {
         listen {$https} ssl http2;
