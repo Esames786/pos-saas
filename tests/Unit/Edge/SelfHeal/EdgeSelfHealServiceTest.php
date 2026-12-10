@@ -381,6 +381,114 @@ class EdgeSelfHealServiceTest extends TestCase
         $this->assertSame(3, $this->state->heal()['own_data']['journal_unsynced']);
     }
 
+    /**
+     * A readable old database whose own data no verified capture covers: S4's journal is the proof when it accounts for at least the
+     * unsynced events counted; the restore (backup + journal) must then give back the WHOLE census. Unsafe before any move only when
+     * there is no journal (or it has fewer events than the database).
+     */
+    public function test_a_readable_database_without_a_capture_is_proven_by_the_journal_and_must_get_its_whole_census_back(): void
+    {
+        $this->db->census = [3, 2, 1];
+        $this->own->capture = ['ok' => false, 'file' => null, 'counts' => [], 'unreadable_tables' => []];
+        $this->crashMarker();
+
+        $this->own->journal = 2;   // the journal lags the database: not a proof
+        $r = $this->heal();
+        $this->assertSame(['unsafe', 1], [$r['result'], $r['exit_code']]);
+        $this->assertStringContainsString('the journal has only 2 unsynced', $r['detail']);
+        $this->assertStringContainsString('nothing was moved', $r['detail']);
+        $this->assertSame([], $this->brokenFolders());
+
+        $this->own->journal = 3;
+        $this->own->restore = ['ok' => true, 'source' => 'backup+journal', 'counts' => ['outbox_unsynced' => 3, 'credentials' => 2, 'local_customers' => 1], 'missing' => []];
+        $r = $this->heal(EdgeSelfHealService::MODE_FORCE_CHECK, 60);
+        $this->assertSame('healed', $r['result'], json_encode($r));
+        $this->assertSame([null], $this->own->restoredFrom, 'no capture to restore from: backup + journal');
+        $own = $this->state->heal()['own_data'];
+        $this->assertSame([EdgeSelfHealService::PROVEN_BY_JOURNAL, 3], [$own['proven'], $own['journal_unsynced']]);
+        $this->assertSame(['mysql-data-broken-20261210100100'], $this->brokenFolders());
+        $this->assertTrue($this->state->heal()['kept'][0]['own_data_proven']);
+    }
+
+    public function test_a_journal_proof_whose_restore_misses_a_pin_keeps_the_broken_folder_for_a_person(): void
+    {
+        $this->db->census = [1, 2, 0];
+        $this->own->capture = ['ok' => false, 'file' => null, 'counts' => [], 'unreadable_tables' => []];
+        $this->own->journal = 1;
+        $this->own->restore = ['ok' => true, 'source' => 'backup+journal', 'counts' => ['outbox_unsynced' => 1, 'credentials' => 1, 'local_customers' => 0], 'missing' => []];
+        $this->crashMarker();
+        $r = $this->heal();
+
+        $this->assertSame('unsafe', $r['result']);
+        $this->assertStringContainsString('credentials 1/2', $r['detail'], 'the whole census counted before the move, not only the journal events');
+        $this->assertSame(['mysql-data-broken-20261210100000'], $this->brokenFolders());
+        $this->assertFalse($this->state->heal()['kept'][0]['own_data_proven'], 'never pruned');
+        $this->assertSame('OLD-DATA', file_get_contents($this->root . '/mysql-data-broken-20261210100000/bingoo_edge_unit/sales_orders.ibd'));
+    }
+
+    /**
+     * The data folder is gone and there is no internet, on a box where 0.9.1 has been running (journal + kept snapshot): the
+     * 2-minute task alone rebuilds it - backup + journal for the own data, the kept snapshot for menu / users / printers.
+     */
+    public function test_a_deleted_data_folder_without_internet_is_rebuilt_from_the_journal_and_the_kept_snapshot_by_the_two_minute_task(): void
+    {
+        config(['app.role' => 'branch_server']);
+        $this->assertNotNull($this->snapshots->keep(self::package('hash-kept', 21), 'bootstrap'));
+        config(['app.role' => null]);
+        $imported = [];
+        $this->mock(EdgeLocalBootstrapImporter::class, function ($m) use (&$imported) {
+            $m->shouldReceive('import')->once()->andReturnUsing(function (array $package) use (&$imported) {
+                $imported[] = $package['manifest']['manifest_hash'];
+                $this->db->bound = true;
+
+                return new EdgeLocalMeta();
+            });
+        });
+        EdgeSelfHealService::removeTree($this->root . '/mysql-data');
+        $this->db->reachable = false;
+        $this->mysql->state = EdgeMySqlControl::STOPPED;
+        $this->mysql->startWorks = false;   // mysqld cannot start without its data folder
+        $this->runner->online = false;
+        $this->own->journal = 2;
+        $this->own->restore = ['ok' => true, 'source' => 'backup+journal', 'counts' => ['outbox_unsynced' => 2, 'credentials' => 3, 'local_customers' => 0], 'missing' => []];
+
+        $r = $this->heal();   // --if-needed, the first run
+
+        $this->assertSame(['healed', 0], [$r['result'], $r['exit_code']], json_encode($r));
+        $this->assertSame(['detecting', 'stopping', 'moving_aside', 'initialising', 'schema', 'pulling_cloud', 'loading_snapshot', 'restoring_own_data', 'verifying', 'done'], $this->state->phaseNames());
+        $h = $this->state->heal();
+        $this->assertContains('mysql_wont_start', $h['reasons']);
+        $this->assertNull($h['bookmarks']['summary']['broken_path'], 'nothing to move aside');
+        $this->assertSame([], $this->brokenFolders());
+        $this->assertSame([], $h['kept']);
+        $this->assertSame(['after_restore', 2], [$h['own_data']['proven'], $h['own_data']['journal_unsynced']]);
+        $this->assertSame([null], $this->own->restoredFrom, 'backup + journal');
+        $this->assertSame(['hash-kept'], $imported);
+        $this->assertSame('snapshot', $h['bookmarks']['summary']['bootstrap']['source']);
+        $this->assertSame(['Stop', 'Start'], $this->writerActions(), 'the writers run again');
+        $this->assertDirectoryExists($this->root . '/mysql-data');
+    }
+
+    /** A Switch to Offline recorded before the database went down is left exactly as it was by the heal (S2 finishes it after). */
+    public function test_a_switch_to_offline_recorded_before_the_heal_survives_the_rebuild_untouched(): void
+    {
+        $takeover = ['id' => 'sw-1', 'source' => 'switch', 'status' => 'pending', 'phase' => 'healing', 'mode' => 'countdown',
+            'requested_at' => $this->t->subMinutes(3)->toIso8601String(), 'requested_by' => 'Owner (E1)', 'message' => 'healing'];
+        $this->state->stateFile()->update(function (array $s) use ($takeover) {
+            $s['takeover'] = $takeover;
+            $s['edge_state'] = 'standby';
+
+            return $s;
+        }, 'switch');
+        $this->crashMarker();
+        $r = $this->heal();
+
+        $this->assertSame('healed', $r['result'], json_encode($r));
+        $after = json_decode($this->stateFileText(), true);
+        $this->assertSame($takeover, $after['takeover'], 'the heal writes only its own block');
+        $this->assertSame('standby', $after['edge_state']);
+    }
+
     public function test_a_restore_that_falls_short_after_the_move_keeps_the_broken_data_for_a_person(): void
     {
         $this->crashMarker();
