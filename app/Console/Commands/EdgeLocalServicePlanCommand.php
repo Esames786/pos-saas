@@ -54,9 +54,13 @@ class EdgeLocalServicePlanCommand extends Command
             'tasks' => $plan->tasks($php, $appRoot),
             'gateway' => $plan->gateway($gatewayExe, $dataRoot),
             'gateway_binary_present' => is_file($gatewayExe),
+            // 0.9.1 self-heal: the ONE SYSTEM task (registered only by an elevated, attended install) + the W6 hardening
+            'self_heal' => $plan->selfHeal($php, $appRoot),
+            'hardening' => $plan->hardening(),
             'web_workers' => $plan->webWorkers(),
             'invariants' => [
-                'principal_never_system' => true,
+                'principal_never_system' => true,          // every worker task + the gateway
+                'system_task_is_self_heal_only' => true,   // edge:local:self-heal --if-needed, fixed command line
                 'non_elevated' => true,
                 'artisan_tasks_edge_allowlisted_only' => true,
                 'no_secret_on_command_line' => true,
