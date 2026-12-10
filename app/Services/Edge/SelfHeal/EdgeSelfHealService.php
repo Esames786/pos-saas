@@ -29,7 +29,8 @@ use Throwable;
  *
  * REPAIR, phase by phase (each recorded in authority.json `heal` BEFORE it runs, each safe to run again after a power cut):
  *   stopping            stop + disable the Edge writer tasks; count the old database's own data (unsynced events, PINs, local
- *                       customers) and capture it (K9). Not provable -> `failed` (unsafe), NOTHING moved.
+ *                       customers) and capture it (K9). Proof = a verified capture, else S4's journal (unsynced events), checked
+ *                       again after the restore. Neither (no capture that covers it AND no journal) -> `failed` (unsafe), NOTHING moved.
  *   moving_aside        datadir: stop MySQL, rename the data folder to mysql-data-broken-<ts> (kept; newest 2 kept).
  *                       schema (lighter, MySQL itself healthy): move every Edge table into <db>_broken_<ts>.
  *   initialising        datadir: mysqld --initialize-insecure with the SAME my.ini + a one-time --init-file (new random root
@@ -62,6 +63,12 @@ class EdgeSelfHealService
 
     private const OWN_DATA = [EdgeOwnDataRecoveryContract::COUNT_OUTBOX_UNSYNCED, EdgeOwnDataRecoveryContract::COUNT_CREDENTIALS, EdgeOwnDataRecoveryContract::COUNT_LOCAL_CUSTOMERS];
     private const OWN_DATA_TABLES = ['edge_sync_outbox', 'edge_local_user_credentials', 'customers', 'edge_local_meta'];
+
+    /**
+     * Own-data proof when the old database is readable but no verified capture covers it: S4's journal accounts for the unsynced
+     * events counted, and the restore (backup + journal) must give back the whole census, counted again in the rebuilt database.
+     */
+    public const PROVEN_BY_JOURNAL = 'journal_census';
 
     /** Findings that are evidence of damage (not just "MySQL did not answer"): a retry never re-decides them away. */
     private const EVIDENCE = ['log_marker', 'log_table_marker', 'check_crash', 'check_corrupt', 'check_missing', 'schema_missing', 'forced'];
@@ -143,7 +150,7 @@ class EdgeSelfHealService
             if ($h['result'] === 'unsafe' && $h['retryable'] !== true && $this->mode !== self::MODE_FORCE) {
                 $this->touchCheck(['result' => 'unsafe']);
 
-                return $this->out('unsafe', 1, 'failed', (string) $h['detail']);
+                return $this->out('unsafe', 1, 'failed', (string) $h['detail']) + ['moved' => $this->movedAnything(), 'retryable' => false];
             }
             if (in_array($h['result'], ['failed', 'unsafe'], true) && $h['retryable'] === true) {
                 $due = $h['next_retry_at'] === null || $this->now->greaterThanOrEqualTo(CarbonImmutable::parse((string) $h['next_retry_at']))
@@ -178,7 +185,7 @@ class EdgeSelfHealService
             if ($h['result'] === 'failed' && $this->mode !== self::MODE_FORCE) {
                 $this->touchCheck(['result' => 'failed']);
 
-                return $this->out('failed', 1, 'failed', (string) $h['detail']);
+                return $this->out('failed', 1, 'failed', (string) $h['detail']) + ['moved' => $this->movedAnything(), 'retryable' => false];
             }
             // --force after a non-retryable / unsafe failure: a NEW heal from scratch (the safety rules run again)
         }
@@ -564,18 +571,23 @@ class EdgeSelfHealService
                 }
             }
             if ($risky !== []) {
-                $this->ctx->state->bookmark('own_data', $own);
-                throw EdgeSelfHealFailure::unsafe('own data not provably kept (' . implode(', ', $risky) . ' in the old database, not in a verified capture) - nothing was moved');
+                // No verified capture of them: the journal (DB-independent) is the other proof. It must account for at least the
+                // unsynced events counted here; the restore (backup + journal) must then give back the WHOLE census (checked in
+                // the rebuilt database; a shortfall keeps the broken folder for a person, nothing is ever deleted unproven).
+                $journal = $this->journalUnsynced();
+                $own['journal_unsynced'] = $journal;
+                if ($journal === null || $journal < (int) $census[EdgeOwnDataRecoveryContract::COUNT_OUTBOX_UNSYNCED]) {
+                    $this->ctx->state->bookmark('own_data', $own);
+                    throw EdgeSelfHealFailure::unsafe('own data not provably kept (' . implode(', ', $risky) . ' in the old database, not in a verified capture'
+                        . ($journal === null ? ', no journal' : ', the journal has only ' . $journal . ' unsynced') . ') - nothing was moved');
+                }
+                $own['proven'] = self::PROVEN_BY_JOURNAL;
+            } else {
+                $own['proven'] = true;
             }
-            $own['proven'] = true;
         } else {
             // The old database cannot be read: only the journal (DB-independent) can account for unsynced events.
-            try {
-                $this->bindTenant();
-                $journal = $this->ctx->ownData->unsyncedEventCount();
-            } catch (Throwable) {
-                $journal = null;
-            }
+            $journal = $this->journalUnsynced();
             $own['journal_unsynced'] = $journal;
             if ($journal === null) {
                 $this->ctx->state->bookmark('own_data', $own);
@@ -585,6 +597,18 @@ class EdgeSelfHealService
         }
         $this->ctx->state->bookmark('own_data', $own);
         $this->ctx->state->put(['own_data' => ['proven' => $own['proven'], 'census' => $own['census'], 'journal_unsynced' => $own['journal_unsynced'], 'capture_ok' => $own['capture']['ok'] ?? null]]);
+    }
+
+    /** S4's journal: unsynced events it accounts for, or null when there is no (readable) journal. */
+    private function journalUnsynced(): ?int
+    {
+        try {
+            $this->bindTenant();
+
+            return $this->ctx->ownData->unsyncedEventCount();
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -959,7 +983,9 @@ class EdgeSelfHealService
         $own = (array) $this->bm('own_data', []);
         $census = is_array($own['census'] ?? null) ? $own['census'] : [];
         $nothingOwned = ($own['proven'] ?? false) === true && array_sum(array_map('intval', $census)) === 0;
-        $capFile = ($own['capture']['ok'] ?? false) ? ($own['capture']['file'] ?? null) : null;
+        $byJournal = ($own['proven'] ?? false) === self::PROVEN_BY_JOURNAL;
+        // a capture that fell short of the census is not restored from: backup + journal instead
+        $capFile = ($own['capture']['ok'] ?? false) && ! $byJournal ? ($own['capture']['file'] ?? null) : null;
         try {
             $this->bindTenant();
             $r = $this->ctx->ownData->restoreInto($capFile);
@@ -981,7 +1007,7 @@ class EdgeSelfHealService
                 $short[] = 'restore not complete' . ($summary['error'] ? ' (' . mb_substr((string) $summary['error'], 0, 80) . ')' : ($notes !== [] ? ' (' . mb_substr($notes[0], 0, 80) . ')' : ''));
             }
             foreach (self::OWN_DATA as $k) {
-                $need = ($own['proven'] ?? false) === true ? (int) ($census[$k] ?? 0) : ($k === EdgeOwnDataRecoveryContract::COUNT_OUTBOX_UNSYNCED ? (int) ($own['journal_unsynced'] ?? 0) : 0);
+                $need = ($own['proven'] ?? false) === true || $byJournal ? (int) ($census[$k] ?? 0) : ($k === EdgeOwnDataRecoveryContract::COUNT_OUTBOX_UNSYNCED ? (int) ($own['journal_unsynced'] ?? 0) : 0);
                 if ($need > 0 && ($after[$k] ?? null) === null) {
                     $short[] = $k . ' unreadable after the restore';
                 } elseif ($need > 0 && (int) $after[$k] < $need) {
@@ -1113,7 +1139,9 @@ class EdgeSelfHealService
         ]);
         Log::error('[edge-selfheal] repair stopped', ['phase' => $h['phase'], 'result' => $result, 'retryable' => $retryable, 'moved' => $moved, 'detail' => $detail]);
 
-        return $this->out($result, 1, 'failed', $detail . ($retryAt ? ' (retry at ' . $retryAt . ')' : ''), $h['kind'], null, $h['heal_id']);
+        // moved / retryable: the setup wizard words a refusal from them ("nothing was moved" vs "kept aside", "try again")
+        return $this->out($result, 1, 'failed', $detail . ($retryAt ? ' (retry at ' . $retryAt . ')' : ''), $h['kind'], null, $h['heal_id'])
+            + ['moved' => $moved, 'retryable' => $retryable];
     }
 
     // ── kept broken artefacts ───────────────────────────────────────────────

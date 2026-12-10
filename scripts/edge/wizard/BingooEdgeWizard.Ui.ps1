@@ -408,10 +408,20 @@ $ui.BtnNext.Add_Click({
             if ($installed) {
                 Show-Page ([array]::IndexOf($pages, 'PageUpdate'))
                 $ui.UpdateText.Text = 'Reading the update plan...'
+                $ui.ChkApprove.IsChecked = $false; $ui.ChkApprove.IsEnabled = $false
+                Set-Status 'Checking the local database first - a broken one is repaired now (this can take 20 minutes). Nothing to press.'
+                # 0.9.1 repair first: Get-WizUpdatePlan repairs the local database (elevated, NEW package code), THEN reads the health
+                # and the plan - a stopped or crashing MySQL no longer blocks this page, and the approved plan is the one the update runs.
                 Start-Background 'Get-WizUpdatePlan $ctx' {
                     $script:plan = $sync.Result
-                    if ($sync.Error -or -not $script:plan.Ok) { $ui.UpdateText.Text = 'This package cannot be installed here: ' + $(if ($sync.Error) { $sync.Error } else { $script:plan.Error }); return }
-                    $txt = 'Installed: ' + $script:plan.From + "`nNew: " + $script:plan.To + "`nWho sells now: " + $(if ($script:plan.Authority -eq 'standby') { 'the Cloud (OK to update)' } else { $script:plan.Authority + ' - press Return to Online first' }) + "`nWaiting to sync: " + $script:plan.Pending
+                    if (-not $sync.Error -and $script:plan.RepairRefused) {
+                        $ui.UpdateText.Text = 'This update cannot be installed yet.' + "`n`n" + $script:plan.Error
+                        Set-Status 'Stopped before changing anything.'
+                        return
+                    }
+                    $repairLine = $(if ($script:plan -and $script:plan.Repair) { "`nLocal database: " + $script:plan.Repair.Text } else { '' })
+                    if ($sync.Error -or -not $script:plan.Ok) { $ui.UpdateText.Text = 'This package cannot be installed here: ' + $(if ($sync.Error) { $sync.Error } else { $script:plan.Error }) + $repairLine; return }
+                    $txt = 'Installed: ' + $script:plan.From + "`nNew: " + $script:plan.To + $repairLine + "`nWho sells now: " + $(if ($script:plan.Authority -eq 'standby') { 'the Cloud (OK to update)' } else { $script:plan.Authority + ' - press Return to Online first' }) + "`nWaiting to sync: " + $script:plan.Pending
                     $txt += "`nDatabase changes: " + $(if ($script:plan.Migrations.Count -eq 0) { 'none' } else { $script:plan.Migrations.Count.ToString() + ' (a full backup is taken first and restored if the update fails)' }) + "`nPlan: " + $script:plan.PlanHash
                     $ui.UpdateText.Text = $txt
                     $ui.ChkApprove.IsEnabled = ($script:plan.Authority -eq 'standby' -and $script:plan.Pending -eq 0)

@@ -64,6 +64,9 @@ function Initialize-WizContext {
         Lan = $null
         DeviceId = $null
         ApprovedPlanHash = $null
+        PrereqsExit = $null
+        UpdateRepair = $null
+        LastHealReport = $null
     }
     Write-WizLog $ctx 'info' ("wizard started (headless=" + $ctx.Headless + ", package " + $ctx.PackageRoot + ")")
     return $ctx
@@ -495,6 +498,8 @@ function Test-WizPrereqs($ctx) {
 }
 # The FIRST setup step in install AND update mode (elevated). 3010 = continue, the operator reboots later.
 function Invoke-WizPrereqs($ctx) {
+    # once per wizard run: the update page (repair first) and the update itself both need it
+    if ($null -ne $ctx.PrereqsExit) { return [int]$ctx.PrereqsExit }
     $script = Get-WizPrereqScript $ctx
     if (-not $script) { throw 'WIZARD_NO_PREREQS: the package carries no scripts\Install-EdgePrereqs.ps1' }
     Write-WizLog $ctx 'step' 'Visual C++ runtime (Install-EdgePrereqs.ps1)'
@@ -505,6 +510,7 @@ function Invoke-WizPrereqs($ctx) {
         3010 { $ctx.RebootRecommended = $true; Write-WizLog $ctx 'warn' ($msg + ' - setup continues; restart Windows later (outside shop hours)') }
         default { throw ('WIZARD_PREREQS_FAILED (exit ' + $r.ExitCode + '): ' + $msg) }
     }
+    $ctx.PrereqsExit = [int]$r.ExitCode
     return [int]$r.ExitCode
 }
 
@@ -1055,19 +1061,31 @@ function Invoke-WizInstall($ctx) {
     return [pscustomobject]@{ Mode = 'install'; Tenant = $setup.TenantCode; Branch = $setup.BranchId; DeviceId = $ctx.DeviceId; Users = $enrolled; Shortcuts = $shortcuts; Health = [string](Get-WizValue $health 'status' '?'); HealthReport = $health }
 }
 
-# What the update page shows BEFORE anything changes: installed vs package version, the branch's authority / outbox, and the
-# exact migration plan the NEW runtime would run (the owner approves its hash; Invoke-WizUpdate refuses another plan).
+# What the update page shows BEFORE the update changes anything: installed vs package version, the branch's authority /
+# outbox, and the exact migration plan the NEW runtime would run (the owner approves its hash; Invoke-WizUpdate refuses
+# another plan).
+# EDGE 0.9.1 (repair first): the local database is checked - and rebuilt if it is broken - BEFORE the health and the plan are
+# read. A Branch Server whose MySQL is stopped or crashes on the first insert has no health and no plan until it is repaired;
+# a plan read before a rebuild would not be the plan the update runs afterwards. A refused repair (own data that cannot be
+# proven kept, ...) returns Ok = $false with plain words and nothing else runs: no dry run, no snapshot, no update.
 function Get-WizUpdatePlan($ctx) {
     $manifest = Get-WizPackageManifest $ctx
     $layout = Get-Content -Raw -Path (Join-Path $ctx.InstallRoot 'appliance.json') | ConvertFrom-Json
     $previous = (Get-Content -Raw -Path (Join-Path ([string]$layout.runtime_root) 'current')).Trim()
+    $repair = Invoke-WizUpdateRepair $ctx
+    if (-not $repair.Ok) {
+        return [pscustomobject]@{
+            From = $previous; To = [string]$manifest.edge_app_version; Ok = $false; RepairRefused = $true; Repair = $repair
+            Error = $repair.Text; PlanHash = $null; Migrations = @(); SchemaChange = $false; Authority = 'unknown'; Pending = 0
+        }
+    }
     $health = Get-WizHealth $ctx
     $upd = @(Get-ChildItem -Path (Join-Path $ctx.PackageRoot 'update') -Filter 'edge-update-*.json')[0].FullName
     $dry = Invoke-WizArtisan $ctx @('edge:local:update', $upd, (Join-Path $ctx.PackageRoot 'app'), '--dry-run', '--json') -TimeoutSec 900
     $verdict = ConvertFrom-WizJsonOutput $dry.StdOut
     $ok = ($dry.ExitCode -eq 0 -and $verdict -and [string]$verdict.verdict -eq 'OK')
     return [pscustomobject]@{
-        From = $previous; To = [string]$manifest.edge_app_version; Ok = $ok
+        From = $previous; To = [string]$manifest.edge_app_version; Ok = $ok; RepairRefused = $false; Repair = $repair
         Error = $(if ($ok) { $null } else { ($dry.StdErr + $dry.StdOut).Trim() })
         PlanHash = $(if ($ok) { [string]$verdict.plan_hash } else { $null })
         Migrations = $(if ($ok) { @($verdict.plan.entries | ForEach-Object { [string]$_.migration }) } else { @() })
@@ -1098,6 +1116,7 @@ function Find-WizBranchCaFile($ctx) {
 #     own-data restore), during the attended install, so the schema upgrade never runs on damaged tables. It also seeds the
 #     state file (state\authority.json) the heartbeat loop needs. Exit 0 = healthy or healed; anything else stops the update.
 function Invoke-WizSelfHealPrepare($ctx) {
+    $ctx.LastHealReport = $null
     $d = Invoke-WizArtisan $ctx @('edge:local:self-heal', '--ensure-durability', '--json') -Package -TimeoutSec 600
     $dj = ConvertFrom-WizJsonOutput $d.StdOut
     if ($d.ExitCode -ne 0) { throw ('WIZARD_MYSQL_DURABILITY: ' + ($d.StdErr + $d.StdOut).Trim()) }
@@ -1106,11 +1125,84 @@ function Invoke-WizSelfHealPrepare($ctx) {
     Write-WizLog $ctx 'step' 'checking the local database (a broken one is repaired now)'
     $h = Invoke-WizArtisan $ctx @('edge:local:self-heal', '--force-check', '--json') -Package -TimeoutSec 5400
     $hj = ConvertFrom-WizJsonOutput $h.StdOut
+    $ctx.LastHealReport = $hj
     $result = if ($hj) { [string]$hj.result } else { 'no report' }
     $detail = if ($hj) { [string]$hj.detail } else { ($h.StdErr + $h.StdOut).Trim() }
     if ($h.ExitCode -ne 0) { throw "WIZARD_DB_SELF_HEAL: the local database is broken and was not repaired ($result): $detail" }
     Write-WizLog $ctx 'ok' ("local database: $result" + $(if ($detail) { " - $detail" } else { '' }))
     return $hj
+}
+
+# EDGE 0.9.1 (repair first): the update page and the update both start here. Prereqs (the package's PHP needs the Visual C++
+# runtime), then - elevated - Invoke-WizSelfHealPrepare with the NEW package's code. Once it succeeded in this wizard run it is
+# not repeated: the plan the owner approved was read from THIS database and the update must run on the same one. A refusal is
+# not kept: Back + Next tries again (a retryable heal resumes at once under --force-check).
+function Invoke-WizUpdateRepair($ctx) {
+    if ($ctx.UpdateRepair -and $ctx.UpdateRepair.Ok -and $ctx.UpdateRepair.Ran) { return $ctx.UpdateRepair }
+    [void](Invoke-WizPrereqs $ctx)
+    if (-not (Test-WizIsAdmin)) {
+        Write-WizLog $ctx 'warn' 'not elevated: the database self-check and the MySQL durability step were skipped'
+        $r = [pscustomobject]@{
+            Ok = $true; Ran = $false; Result = 'not_elevated'; Moved = $false; Code = $null
+            Text = 'Not checked: the setup is not running as administrator. If the next step fails, close the setup and start it again with "Run as administrator" so it can check and repair the local database.'
+        }
+        $ctx.UpdateRepair = $r
+        return $r
+    }
+    try {
+        $hj = Invoke-WizSelfHealPrepare $ctx
+        $result = [string](Get-WizValue $hj 'result' 'no report')
+        $detail = [string](Get-WizValue $hj 'detail' '')
+        $text = switch ($result) {
+            'healed' { 'It was damaged and has been repaired. The damaged copy is kept aside; nothing was deleted.' }
+            'healthy' { 'Checked: healthy.' }
+            'skipped' { 'MySQL did not answer, but nothing shows the database is damaged (' + $detail + ').' }
+            'disabled' { 'Not checked: the self-repair is switched off on this PC.' }
+            default { 'Checked (' + $result + ').' }
+        }
+        $r = [pscustomobject]@{ Ok = $true; Ran = $true; Result = $result; Moved = ($result -eq 'healed'); Code = $null; Text = $text }
+    } catch {
+        $msg = $_.Exception.Message
+        $hj = $ctx.LastHealReport
+        Write-WizLog $ctx 'error' ('local database repair did not finish: ' + $msg)
+        $r = [pscustomobject]@{
+            Ok = $false; Ran = $true
+            Result = [string](Get-WizValue $hj 'result' 'error')
+            Moved = $(if ($null -ne (Get-WizValue $hj 'moved' $null)) { [bool](Get-WizValue $hj 'moved' $false) } else { $null })
+            Code = $(if ($msg -match '^(WIZARD_[A-Z_]+)') { $Matches[1] } else { 'WIZARD_DB_SELF_HEAL' })
+            Text = (Get-WizRepairWords $hj $msg)
+        }
+    }
+    $ctx.UpdateRepair = $r
+    return $r
+}
+
+# Plain words for a repair that did not finish (no codes, no stack; the technical detail goes last, the log has the rest).
+function Get-WizRepairWords($hj, [string]$message) {
+    $selling = 'The Online POS keeps working: keep selling there.'
+    if ($message -like 'WIZARD_MYSQL_DURABILITY*') {
+        return "The setup could not make MySQL safe against power cuts, so it stopped before checking the database. Nothing was moved or deleted. $selling Press Back, then Next, to try again; if it happens again, call Bingoo support."
+    }
+    $result = [string](Get-WizValue $hj 'result' '')
+    $detail = [string](Get-WizValue $hj 'detail' ($message -replace '^WIZARD_[A-Z_]+:\s*', ''))
+    $moved = $null
+    if ($null -ne (Get-WizValue $hj 'moved' $null)) { $moved = [bool](Get-WizValue $hj 'moved' $false) }
+    $retry = [bool](Get-WizValue $hj 'retryable' $false)
+    $why = $(if ($detail) { " (Details: $detail)" } else { '' })
+    if (@('busy', 'waiting', 'recovering', 'healing') -contains $result) {
+        return "The local database is busy: MySQL is still starting, or a repair is already running. Nothing was changed. $selling Wait a few minutes, then press Back and Next.$why"
+    }
+    if ($moved -eq $true) {
+        $next = $(if ($retry) { 'Press Back, then Next, to try again (for example when the internet is back).' } else { 'Call Bingoo support.' })
+        return "The repair of the local database started but could not finish. The damaged database is kept aside: nothing was deleted. $selling $next$why"
+    }
+    if ($result -eq 'unsafe') {
+        return "The local database is damaged, but this PC still has sales or PINs that are not saved anywhere else yet, so the setup did not repair it. Nothing was moved or deleted. $selling Call Bingoo support.$why"
+    }
+    if ($moved -eq $false -or $result -eq 'needed') {
+        return "The local database could not be checked or repaired. Nothing was moved or deleted. $selling Press Back, then Next, to try again; if it happens again, call Bingoo support.$why"
+    }
+    return "The local database could not be checked or repaired. The setup log has the details. $selling Call Bingoo support.$why"
 }
 
 function Invoke-WizUpdate($ctx) {
@@ -1122,8 +1214,10 @@ function Invoke-WizUpdate($ctx) {
     Write-WizLog $ctx 'step' "update mode: installed $previous -> package $to"
     [void](Invoke-WizPrereqs $ctx)
     [void](Resolve-WizUpdatePublicKey $ctx)
-    if (Test-WizIsAdmin) { [void](Invoke-WizSelfHealPrepare $ctx) }
-    else { Write-WizLog $ctx 'warn' 'not elevated: the database self-check and the MySQL durability step were skipped' }
+    # repair first: the same step the update page ran (not repeated when it already succeeded in this wizard run, so the
+    # approved plan and the plan below are read from the same database); headless runs it here.
+    $repair = Invoke-WizUpdateRepair $ctx
+    if (-not $repair.Ok) { throw ($repair.Code + ': ' + $repair.Text) }
     $before = Get-WizHealth $ctx
     if ($before.PSObject.Properties['error']) { throw ('WIZARD_UPDATE_HEALTH: cannot read the current health: ' + $before.error) }
     $auth = [string](Get-WizValue $before 'authority.state' '')

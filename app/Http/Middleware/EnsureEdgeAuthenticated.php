@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Models\Edge\EdgeLocalUserCredential;
 use App\Models\Tenant\User;
 use App\Services\Edge\EdgeBranchContext;
+use App\Services\Edge\SelfHeal\EdgeLocalRepairNotice;
 use App\Support\EdgeRuntime;
 use App\Support\EdgeUserAuthz;
 use Closure;
@@ -34,6 +35,13 @@ class EnsureEdgeAuthenticated
     {
         if (! EdgeRuntime::isBranchServer()) {
             throw new NotFoundHttpException();
+        }
+        // 0.9.1 self-heal: while the local database is being rebuilt, the plain "repairing itself" notice from the state file -
+        // before any query (the session is kept: nobody is logged out by a repair). A database that is simply down is answered
+        // the same way by the exception renderer (bootstrap/app.php).
+        $repair = EdgeLocalRepairNotice::fromStateFile();
+        if ($repair->healRunning()) {
+            return $repair->toResponse($request);
         }
         if (! auth('tenant')->check()) {
             return $this->refuse($request);
