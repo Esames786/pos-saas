@@ -33,7 +33,10 @@ use Throwable;
  *  - Sequences are allocated through the file (max(file.seq, file.seq_sent, meta.seq) + 1) so the heartbeat loop, a fallback
  *    worker beat and the switch's direct beat never send the same number.
  *  - The lapse check uses the LATER of file.last_ack_at and meta.authority_last_ack_at.
- *  - A Branch Server the Cloud's owner DETACHED (K1 answer, kept in the file) never takes over.
+ *  - A Branch Server the Cloud's owner DETACHED (K1 answer, kept in the file) never takes over. One that was SELLING (local_active)
+ *    or handing back when the Owner detached it STANDS DOWN on the Cloud's answer (409 EDGE_DETACHED / a detached ack): standby,
+ *    the state file first, then edge_local_meta, audited "detached by Owner on the Cloud"; its outbox keeps draining under normal
+ *    standby beats (the Cloud ingests a detached device's sales exactly once); the handback endpoint is not used.
  *  - completeSwitch(): the K8 Switch to Offline commit — the safe moment is the lapse OR the Cloud's cooperative holder=edge
  *    acknowledgement; standby freshness is a recorded WARNING there, never a refusal.
  */
@@ -46,6 +49,12 @@ class EdgeAuthorityService
     /** K8 safe moments of a Switch to Offline. */
     public const SAFE_LAPSED = 'lapsed';
     public const SAFE_COOPERATIVE = 'cooperative';
+
+    /** K2 — what a person sees while the Owner has DETACHED this Branch Server on the Cloud (till, switch, status page). */
+    public const DETACHED_MESSAGE = 'The Owner detached this Branch Server on the Cloud — use the Online POS.';
+
+    /** K2 — the audit reason of a stand-down after the Cloud answered EDGE_DETACHED (or acknowledged a detached handback beat). */
+    public const STAND_DOWN_REASON = 'detached by Owner on the Cloud';
 
     private ?EdgeAuthorityStateFile $stateFile;
 
@@ -104,6 +113,11 @@ class EdgeAuthorityService
         $this->recordAckInFile($ack, $seq, $writer, $meta);
         try {
             $this->recordAckInMeta($meta, $ack, $seq);
+            // K2: the Owner detached this Branch Server while it was handing the branch back — the Cloud already holds it
+            // (Detach released the lease) and would answer the handback HANDBACK_NOT_HOLDER forever: stand down instead.
+            if ((bool) ($ack['detached'] ?? false) && in_array((string) $meta->authority_state, [self::LOCAL_ACTIVE, self::HANDING_BACK], true)) {
+                $this->standDownDetached($ack, $writer);
+            }
         } catch (Throwable $e) {
             Log::warning('[edge-authority] heartbeat acknowledged but edge_local_meta could not record it (kept in the state file)', [
                 'seq' => $seq, 'error' => class_basename($e) . ': ' . mb_substr($e->getMessage(), 0, 200),
@@ -144,11 +158,22 @@ class EdgeAuthorityService
                 $this->adoptSeqInFile($resynced, $writer);
             }
             $this->noteDetachedRefusal($e, $writer);
+            $stoodDown = false;
+            if ($this->isDetachedRefusal($e) && in_array($state, [self::LOCAL_ACTIVE, self::HANDING_BACK], true)) {
+                // K2 with the DB down: the FILE stands down now (the loop's next beats say standby); edge_local_meta follows on the
+                // first beat after the DB is back (it still says local_active → 409 EDGE_DETACHED → the full stand-down).
+                $this->standDownDetached($e->body, $writer, false);
+                $stoodDown = true;
+            }
 
-            return ['ok' => false, 'sent' => true, 'reason' => $e->getMessage(), 'state' => $state, 'seq' => $seq, 'resynced_seq' => $resynced, 'source' => 'file',
-                'failure_code' => $e instanceof EdgeAuthorityRefusedException ? $e->failureCode() : null];
+            return ['ok' => false, 'sent' => true, 'reason' => $e->getMessage(), 'state' => $stoodDown ? self::STANDBY : $state, 'seq' => $seq, 'resynced_seq' => $resynced, 'source' => 'file',
+                'failure_code' => $e instanceof EdgeAuthorityRefusedException ? $e->failureCode() : null, 'stood_down' => $stoodDown];
         }
         $this->recordAckInFile($ack, $seq, $writer, null);
+        if ((bool) ($ack['detached'] ?? false) && in_array($state, [self::LOCAL_ACTIVE, self::HANDING_BACK], true)) {
+            $this->standDownDetached($ack, $writer, false);
+            $state = self::STANDBY;
+        }
 
         return ['ok' => true, 'sent' => true, 'holder' => $ack['holder'] ?? null, 'state' => $state, 'seq' => $seq, 'source' => 'file', 'detached' => (bool) ($ack['detached'] ?? false)];
     }
@@ -242,6 +267,14 @@ class EdgeAuthorityService
         }
         if ((string) ($s['edge_state'] ?? '') === (string) ($meta->authority_state ?: self::STANDBY)) {
             return null;
+        }
+        // K2: the file stood down after a Cloud DETACH while the DB was unwell — finish it in edge_local_meta; never copy the old
+        // local_active back into the file.
+        if ((bool) ($s['detached'] ?? false) && is_array($s['stand_down'] ?? null) && ($s['edge_state'] ?? null) === self::STANDBY
+            && in_array((string) $meta->authority_state, [self::LOCAL_ACTIVE, self::HANDING_BACK], true)) {
+            $this->standDownDetached(['detach_reason' => $s['detach_reason'] ?? null, 'detached_at' => $s['detached_at'] ?? null], $writer);
+
+            return 'stood_down';
         }
         $changed = null;
         $file->update(function (array $cur) use (&$changed) {
@@ -403,9 +436,116 @@ class EdgeAuthorityService
     {
         $d = $this->detachment();
         if ($d !== null) {
-            throw new RuntimeException('This Branch Server is DETACHED on the Cloud (Online-only' . (! empty($d['reason']) ? ': ' . $d['reason'] : '')
-                . ') — it cannot switch the branch to Offline until the owner re-attaches it in Settings → Offline Edge.');
+            throw new RuntimeException(self::detachedMessage($d, true));
         }
+    }
+
+    /**
+     * K2 — the plain message for a DETACHED Branch Server: "The Owner detached this Branch Server on the Cloud — use the Online
+     * POS." + the Owner's reason when one was given (+ how Offline comes back, on the switch / status page).
+     *
+     * @param  array{reason?:?string}|null  $detachment  detachment()
+     */
+    public static function detachedMessage(?array $detachment = null, bool $forSwitch = false): string
+    {
+        $reason = trim(rtrim(trim((string) ($detachment['reason'] ?? '')), '.'));
+
+        return self::DETACHED_MESSAGE
+            . ($reason !== '' ? ' Reason: ' . mb_substr($reason, 0, 190) . '.' : '')
+            . ($forSwitch ? ' Switch to Offline works again after the Owner re-attaches it (Cloud: Settings → Offline Edge).' : '');
+    }
+
+    /**
+     * K2 STAND-DOWN — the Owner detached this Branch Server on the Cloud while it was the branch writer (local_active) or was
+     * handing the branch back. The Cloud answered 409 EDGE_DETACHED (or acknowledged a detached handing_back beat): Detach already
+     * released the lease, the Online POS sells, and the handback endpoint would answer HANDBACK_NOT_HOLDER forever. So:
+     *   1. the state FILE first: edge_state standby, holder cloud, the detach facts, a `stand_down` record; a pending switch fails;
+     *   2. then edge_local_meta (when $useDatabase): authority_state standby, reason "detached by Owner on the Cloud[: reason]",
+     *      the Cloud's answer is not a heartbeat failure, and ONE audited connection transition carrying that reason;
+     *   3. the local POS refuses new sales from that moment (assertLocalMutationAllowed → DETACHED_MESSAGE);
+     *   4. the outbox is NOT touched: it keeps draining under normal standby beats (EdgeAuthorityTick) — the Cloud ingests a detached
+     *      device's sales / returns exactly once.
+     * Never throws (a stand-down that cannot reach the DB is completed by the next DB-ok beat: meta still says local_active → 409).
+     *
+     * @param  array  $facts  the Cloud's answer (detached_at, detach_reason)
+     * @return array{stood_down:bool, file_recorded:bool, meta_recorded:bool, from:?string, reason:string}
+     */
+    public function standDownDetached(array $facts, string $writer, bool $useDatabase = true): array
+    {
+        $detachReason = isset($facts['detach_reason']) && is_scalar($facts['detach_reason']) && trim((string) $facts['detach_reason']) !== ''
+            ? mb_substr(trim((string) $facts['detach_reason']), 0, 190) : null;
+        $cloudDetachedAt = isset($facts['detached_at']) && is_string($facts['detached_at']) && $facts['detached_at'] !== '' ? mb_substr($facts['detached_at'], 0, 64) : null;
+        $audit = self::STAND_DOWN_REASON . ($detachReason !== null ? ': ' . $detachReason : '');
+        $from = null;
+
+        // 1. The state file FIRST (the heartbeat loop beats from it while the DB is unwell).
+        $fileDone = $this->writeFileQuietly(function (array $s) use ($detachReason, $cloudDetachedAt, $writer, &$from) {
+            $from = (string) ($s['edge_state'] ?? '') ?: null;
+            $s['edge_state'] = self::STANDBY;
+            $s['holder_seen'] = 'cloud';
+            $s['detached'] = true;
+            $s['detached_seen_at'] = ! empty($s['detached_seen_at']) ? $s['detached_seen_at'] : now()->toIso8601String();
+            $s['detach_reason'] = $detachReason ?? ($s['detach_reason'] ?? null);
+            $s['detached_at'] = $cloudDetachedAt ?? ($s['detached_at'] ?? null);
+            $s['stand_down'] = ['at' => now()->toIso8601String(), 'reason' => self::STAND_DOWN_REASON, 'detach_reason' => $detachReason,
+                'detached_at' => $cloudDetachedAt, 'from_state' => $from, 'by' => $writer];
+            $t = is_array($s['takeover'] ?? null) ? $s['takeover'] : null;
+            if ($t !== null && in_array($t['status'] ?? null, ['pending', 'completing'], true)) {
+                $s['takeover'] = array_merge($t, ['status' => 'failed', 'phase' => null, 'action' => null,
+                    'message' => self::detachedMessage(['reason' => $detachReason], true), 'updated_at' => now()->toIso8601String()]);
+            }
+
+            return $s;
+        }, $writer);
+
+        // 2. Then edge_local_meta, with ONE audited transition (connection_state + edge_local_connection_transitions).
+        $metaDone = false;
+        if ($useDatabase) {
+            try {
+                DB::connection('tenant')->transaction(function () use ($audit, &$from, &$metaDone) {
+                    $locked = EdgeLocalMeta::on('tenant')->where('id', EdgeLocalMeta::SINGLETON)->lockForUpdate()->first();
+                    if (! $locked) {
+                        return;
+                    }
+                    $was = (string) ($locked->authority_state ?: self::STANDBY);
+                    $from ??= $was;
+                    $previousConnection = (string) ($locked->connection_state ?: EdgeConnectionStateMachine::ONLINE);
+                    $locked->forceFill([
+                        'authority_state' => self::STANDBY,
+                        'authority_state_reason' => mb_substr($audit . " (was {$was})", 0, 255),
+                        'authority_cloud_holder_seen' => 'cloud',
+                        'heartbeat_consecutive_failures' => 0,   // the Cloud answered: this is not a lost connection
+                        'reconcile_clean_at' => null,
+                        'handback_blocked_reason' => null,
+                        'connection_state' => EdgeConnectionStateMachine::ONLINE,
+                        'connection_state_since' => now(),
+                        'connection_state_reason' => mb_substr($audit, 0, 255),
+                    ])->save();
+                    DB::connection('tenant')->table('edge_local_connection_transitions')->insert([
+                        'from_state' => $previousConnection,
+                        'to_state' => EdgeConnectionStateMachine::ONLINE,
+                        'authority_state' => self::STANDBY,
+                        'reason' => mb_substr($audit . " — Branch Server stood down from {$was}; offline sales keep syncing to the Cloud", 0, 500),
+                        'occurred_at' => now(),
+                    ]);
+                    $metaDone = true;
+                });
+            } catch (Throwable $e) {
+                Log::warning('[edge-authority] stand-down could not be recorded in edge_local_meta yet (the next beat completes it)', [
+                    'error' => class_basename($e) . ': ' . mb_substr($e->getMessage(), 0, 200),
+                ]);
+            }
+        }
+        Log::warning('[edge-authority] STOOD DOWN — ' . $audit . ' (the Online POS sells; offline sales keep syncing)', [
+            'from' => $from, 'detached_at' => $cloudDetachedAt, 'by' => $writer, 'file' => $fileDone, 'meta' => $metaDone,
+        ]);
+
+        return ['stood_down' => true, 'file_recorded' => $fileDone, 'meta_recorded' => $metaDone, 'from' => $from, 'reason' => $audit];
+    }
+
+    private function isDetachedRefusal(Throwable $e): bool
+    {
+        return $e instanceof EdgeAuthorityRefusedException && $e->failureCode() === 'EDGE_DETACHED';
     }
 
     private function commitTakeover(bool $confirmed, ?string $by, bool $acceptStale, ?string $staleReason, ?array $switch): array
@@ -609,6 +749,16 @@ class EdgeAuthorityService
         if (! $this->leaseModeEnabled()) {
             return;
         }
+        // K2: a Branch Server the Owner DETACHED on the Cloud never sells — also in the seconds between the Cloud's answer and
+        // edge_local_meta catching up (a stand-down recorded in the state file while the DB was unwell). The till says so plainly.
+        $detached = null;
+        try {
+            $detached = $this->detachment();
+        } catch (Throwable) {
+        }
+        if ($detached !== null) {
+            throw new RuntimeException(self::detachedMessage($detached));
+        }
         if ($this->state() !== self::LOCAL_ACTIVE) {
             throw new RuntimeException('Local Mode is not active — the Cloud POS is the active writer for this branch (standby).');
         }
@@ -645,6 +795,14 @@ class EdgeAuthorityService
     /** A failure is RECORDED (counters drive the connection state), never acted on. */
     private function recordFailure(EdgeLocalMeta $meta, RuntimeException $e, int $seq, string $writer): array
     {
+        // K2: the Cloud refused this writer's local_active because the Owner DETACHED it — the Cloud answered (not a lost
+        // connection) and the branch is the Online POS's again: stand down (file first, then meta, audited). No retry loop.
+        if ($this->isDetachedRefusal($e) && in_array((string) ($meta->authority_state ?: self::STANDBY), [self::LOCAL_ACTIVE, self::HANDING_BACK], true)) {
+            $down = $this->standDownDetached($e instanceof EdgeAuthorityRefusedException ? $e->body : [], $writer);
+
+            return ['ok' => false, 'reason' => $e->getMessage(), 'state' => $down['meta_recorded'] ? self::STANDBY : (string) $meta->authority_state,
+                'consecutive_failures' => 0, 'resynced_seq' => null, 'seq' => $seq, 'failure_code' => 'EDGE_DETACHED', 'stood_down' => true];
+        }
         // Q: a lost connection also invalidates any earlier "reconciliation clean" — it must be re-proven once the Cloud answers.
         $fill = [
             'authority_last_failure_at' => now(),
@@ -699,6 +857,7 @@ class EdgeAuthorityService
                 'detached' => true,
                 'detached_seen_at' => $s['detached_seen_at'] ?? now()->toIso8601String(),
                 'detach_reason' => isset($e->body['detach_reason']) ? mb_substr((string) $e->body['detach_reason'], 0, 190) : ($s['detach_reason'] ?? null),
+                'detached_at' => isset($e->body['detached_at']) && is_string($e->body['detached_at']) ? mb_substr($e->body['detached_at'], 0, 64) : ($s['detached_at'] ?? null),
             ]), $writer);
         }
     }
@@ -727,6 +886,7 @@ class EdgeAuthorityService
             $s['detached_seen_at'] = $detached ? ((bool) ($s['detached'] ?? false) && ! empty($s['detached_seen_at']) ? $s['detached_seen_at'] : now()->toIso8601String()) : null;
             $s['detached'] = $detached;
             $s['detach_reason'] = $detached && isset($ack['detach_reason']) ? mb_substr((string) $ack['detach_reason'], 0, 190) : null;
+            $s['detached_at'] = $detached && isset($ack['detached_at']) && is_string($ack['detached_at']) ? mb_substr($ack['detached_at'], 0, 64) : null;
 
             return $s;
         }, $writer);
@@ -841,15 +1001,20 @@ class EdgeAuthorityService
     }
 
     /** A mirror write that must never fail the authority action it records (logged instead). */
-    private function writeFileQuietly(callable $mutator, string $writer, ?EdgeLocalMeta $meta = null): void
+    /** @return bool true when the file was written */
+    private function writeFileQuietly(callable $mutator, string $writer, ?EdgeLocalMeta $meta = null): bool
     {
         try {
             if ($meta !== null) {
                 $this->ensureStateFile($meta, $writer);
             }
             $this->stateFile()->update($mutator, $writer);
+
+            return true;
         } catch (Throwable $e) {
             Log::warning('[edge-authority] state file not updated', ['writer' => $writer, 'error' => mb_substr($e->getMessage(), 0, 200)]);
+
+            return false;
         }
     }
 }

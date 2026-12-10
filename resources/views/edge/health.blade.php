@@ -122,6 +122,17 @@
             ? 'ready — Switch to Offline completes by itself' . ($staleWarn ? ' (warning: the menu / stock copy may not be the very latest — the switch still goes ahead)' : '')
             : 'needs: ' . $firstAction . ' (' . implode(', ', $hardBlocked) . ')';
         $returnEnabled = $isLocal || $swActive;
+        // 0.9.1 K2: the Owner DETACHED this Branch Server on the Cloud — say so instead of the readiness line; no switch then.
+        try {
+            $detachedNow = app(\App\Services\Edge\EdgeAuthorityService::class)->detachment();
+        } catch (\Throwable $e) {
+            $detachedNow = null;
+        }
+        $readinessClass = $hardBlocked === [] ? ($staleWarn ? 'warn' : 'ok') : 'bad';
+        if ($detachedNow !== null) {
+            $readinessText = \App\Services\Edge\EdgeAuthorityService::detachedMessage($detachedNow, true);
+            $readinessClass = 'bad';
+        }
     @endphp
     <section class="headline" id="selling-authority" style="flex-direction:column;align-items:stretch;gap:.6rem">
         <h2 style="margin:0;font-size:.95rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">Selling authority</h2>
@@ -131,7 +142,7 @@
         <dl>
             <dt>Internet / Cloud</dt><dd class="{{ $connOk ? 'ok' : 'warn' }}">{{ $auth['connection_state'] ?? 'unknown' }} @if(!empty($auth['last_heartbeat_ack_at']))<span class="muted">· last Cloud acknowledgement {{ $auth['last_heartbeat_ack_at'] }}</span>@endif</dd>
             <dt>Who sells now</dt><dd class="{{ $isLocal ? 'warn' : 'ok' }}"><strong>{{ $isLocal ? 'This Branch Server — OFFLINE (Local Mode)' : 'Cloud — ONLINE POS' }}</strong> <span class="muted">· {{ str_replace('_', ' ', (string) ($report['status'] ?? '')) }}</span></dd>
-            <dt>Offline readiness</dt><dd id="offline-readiness" class="{{ $hardBlocked === [] ? ($staleWarn ? 'warn' : 'ok') : 'bad' }}">{{ $readinessText }}</dd>
+            <dt>Offline readiness</dt><dd id="offline-readiness" class="{{ $readinessClass }}">{{ $readinessText }}</dd>
             <dt>Return readiness</dt><dd class="{{ empty($auth['handback_blockers']) ? 'ok' : 'warn' }}">{{ empty($auth['handback_blockers']) ? ($isLocal ? 'ready — sync clean, Cloud reachable' : 'n/a — the Cloud sells now') : 'blocked: ' . implode(', ', (array) $auth['handback_blockers']) }}</dd>
             <dt>Configuration / stock freshness</dt><dd class="{{ (($report['freshness']['config']['ok'] ?? false) && ($report['freshness']['stock']['ok'] ?? false)) ? 'ok' : 'warn' }}">config {{ ($report['freshness']['config']['ok'] ?? false) ? 'fresh' : 'stale/unknown' }} (rev {{ $report['freshness']['config']['applied_revision'] ?? '—' }}) · stock {{ ($report['freshness']['stock']['ok'] ?? false) ? 'fresh' : 'stale/unknown' }}</dd>
             <dt>Sync to Cloud</dt><dd class="{{ (($report['sync']['outbox_pending'] ?? 0) + ($report['sync']['outbox_failed_permanent'] ?? 0)) > 0 ? 'warn' : 'ok' }}">pending {{ $report['sync']['outbox_pending'] ?? '—' }} · in flight {{ $report['sync']['outbox_leased'] ?? '—' }} · needs attention {{ $report['sync']['outbox_failed_permanent'] ?? '—' }}</dd>
@@ -149,7 +160,7 @@
             <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center">
                 <form method="POST" action="{{ url('/edge/local/pos/authority/switch-offline') }}" style="margin:0" onsubmit="return confirm('Switch this branch to OFFLINE?\n\nPress once. The Branch Server finishes the switch by itself: at once while the Cloud still answers, otherwise when the countdown ends. Cashiers then use the BINGOO Offline POS.');">
                     @csrf<input type="hidden" name="confirm" value="yes">
-                    <button type="submit" id="btn-switch-offline" style="background:rgba(79,70,229,.25);border-color:var(--accent);font-weight:600;padding:.7rem 1.2rem" @disabled($isLocal || $swActive)>{{ $swActive ? 'Switching to Offline…' : 'Switch to Offline' }}</button>
+                    <button type="submit" id="btn-switch-offline" style="background:rgba(79,70,229,.25);border-color:var(--accent);font-weight:600;padding:.7rem 1.2rem" @disabled($isLocal || $swActive || $detachedNow !== null)>{{ $swActive ? 'Switching to Offline…' : 'Switch to Offline' }}</button>
                 </form>
                 <form method="POST" action="{{ url('/edge/local/pos/authority/return-online') }}" style="margin:0" onsubmit="return confirm('Return this branch to ONLINE?\n\nWhile a Switch to Offline is still running this cancels it. Otherwise the Branch Server will refuse while any sale is still syncing or the Cloud is not reachable. Close the Edge shift first. Cashiers then go back to the BINGOO Online POS.');">
                     @csrf<input type="hidden" name="confirm" value="yes">

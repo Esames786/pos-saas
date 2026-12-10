@@ -170,7 +170,7 @@ class EdgeLocalDbHealthProbe
         }
 
         return [
-            'phase' => isset($heal['phase']) ? (string) $heal['phase'] : null,
+            'phase' => isset($heal['phase']) ? mb_substr((string) $heal['phase'], 0, 40) : null, // the Cloud validates ≤ 40
             'last_result' => isset($heal['result']) ? mb_substr((string) $heal['result'], 0, 64) : null,
             'last_heal_at' => $heal['finished_at'] ?? $heal['started_at'] ?? null,
         ];

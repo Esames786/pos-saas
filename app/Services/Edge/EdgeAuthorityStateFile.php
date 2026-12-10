@@ -56,6 +56,8 @@ class EdgeAuthorityStateFile
         // S2 additions (compatible: optional keys, readers default them).
         'seq_sent' => 0,               // highest seq handed to ANY sender (loop, worker fallback, switch beat): two senders never reuse one
         'detach_reason' => null,       // the Cloud's detach reason as the last ack said (K1)
+        'detached_at' => null,         // the Cloud's own detach time (Cloud clock, as the K1 answer said)
+        'stand_down' => null,          // K2: {at, reason, detach_reason, detached_at, from_state, by} — the last stand-down after a Cloud detach
         'loop' => null,                // the heartbeat loop's liveness: {pid, beat_at, interval_seconds, db, result, down_events}
     ];
 

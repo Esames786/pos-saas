@@ -34,7 +34,8 @@ use Throwable;
  *           ── phase finishing    the Cloud said holder=edge (or the lease lapsed): last live-state pull, then the commit
  *   completing                    the commit is running (state file says local_active FIRST, then edge_local_meta)
  *   done                          local_active committed
- *   failed                        ended without switching (detached by the owner, Return to Online in progress)
+ *   failed                        ended without switching (detached by the Owner, Return to Online in progress, or the commit refused
+ *                                 MAX_FINISH_ATTEMPTS times while the Cloud held the branch for us — then handed back first)
  *   cancelled                     withdrawn by Return to Online before the commit
  *
  * Safety: the ONLY thing that may hold a switch back is the safe moment — the Cloud's cooperative holder=edge acknowledgement or
@@ -122,8 +123,7 @@ class EdgeOfflineSwitchService
         }
         $detached = $this->authority->detachment();
         if ($detached !== null) {
-            return $this->answer(false, 'detached', 'This Branch Server is DETACHED on the Cloud (Online-only' . (! empty($detached['reason']) ? ': ' . $detached['reason'] : '')
-                . '). The owner must re-attach it in Settings → Offline Edge before it can switch the branch to Offline.');
+            return $this->answer(false, 'detached', EdgeAuthorityService::detachedMessage($detached, true));
         }
 
         $file = $this->file()->readFor($meta) ?? [];
@@ -465,6 +465,13 @@ class EdgeOfflineSwitchService
         if ($cancelled) {
             return ['acted' => true, 'status' => self::CANCELLED];
         }
+        if ($holder && ! $gateRefusal && $attempts >= self::MAX_FINISH_ATTEMPTS) {
+            // Ended — never a hand-over / hand-back cycle every tick (each one would pause the Online POS for a moment).
+            $this->updateRecord(['status' => self::FAILED, 'phase' => null, 'action' => 'Press Switch to Offline again; if it fails again, call Bingoo support.',
+                'message' => 'The switch to Offline could not be completed (' . mb_substr($e->getMessage(), 0, 200) . '). The branch was given back to the Online POS, which keeps selling.'], $id);
+
+            return ['acted' => true, 'status' => self::FAILED, 'reason' => 'commit_refused', 'error' => mb_substr($e->getMessage(), 0, 200)];
+        }
         $this->updateRecord(['phase' => self::PHASE_NEEDS_ACTION, 'action' => 'If this message stays for more than two minutes, call Bingoo support.',
             'message' => 'The switch could not finish yet (' . mb_substr($e->getMessage(), 0, 200) . '). It is retried by itself.'], $id);
 
@@ -473,8 +480,9 @@ class EdgeOfflineSwitchService
 
     private function failDetached(string $id, ?string $reason): array
     {
-        $this->updateRecord(['status' => self::FAILED, 'phase' => null, 'action' => 'The owner must re-attach this Branch Server in Settings → Offline Edge on the Cloud.',
-            'message' => 'This Branch Server is DETACHED on the Cloud (Online-only' . ($reason ? ': ' . $reason : '') . ') — the switch to Offline was not made.'], $id);
+        $reason ??= $this->authority->detachment()['reason'] ?? null;
+        $this->updateRecord(['status' => self::FAILED, 'phase' => null, 'action' => 'The Owner can re-attach this Branch Server on the Cloud (Settings → Offline Edge).',
+            'message' => EdgeAuthorityService::detachedMessage(['reason' => $reason]) . ' The switch to Offline was not made.'], $id);
 
         return ['acted' => true, 'status' => self::FAILED, 'reason' => 'detached'];
     }

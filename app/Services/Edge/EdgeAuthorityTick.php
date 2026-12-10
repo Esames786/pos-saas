@@ -77,8 +77,17 @@ class EdgeAuthorityTick
         $work = ['kind' => 'none'];
 
         if ($hb['ok'] && $this->authority->state() === EdgeAuthorityService::STANDBY) {
-            $work = ['kind' => 'standby_freshness'] + $this->freshness->tick('authority-worker', $deadline, $between);
-            $work['live_state'] = microtime(true) < $deadline ? $this->mirrorLiveState() : 'skipped:budget';
+            $open = $this->openOutbox();
+            if ($open > 0) {
+                // K2: sales made offline before the Owner DETACHED this Branch Server (it stood down to standby) keep syncing
+                // under normal standby beats — the Cloud ingests a detached device's outbox exactly once. The standby refresh
+                // waits until they are all sent (nothing is pulled over a position whose sales are still on their way).
+                $work = ['kind' => 'standby_drain', 'open' => $open] + $this->drainAndReconcile($owner, $deadline);
+                $work['freshness'] = 'skipped:outbox_open';
+            } else {
+                $work = ['kind' => 'standby_freshness'] + $this->freshness->tick('authority-worker', $deadline, $between);
+                $work['live_state'] = microtime(true) < $deadline ? $this->mirrorLiveState() : 'skipped:budget';
+            }
         } elseif ($hb['ok'] && $this->authority->state() === EdgeAuthorityService::LOCAL_ACTIVE) {
             $work = ['kind' => 'local_sync'] + $this->drainAndReconcile($owner, $deadline);
         }
@@ -101,6 +110,12 @@ class EdgeAuthorityTick
         return ['heartbeat' => $hb, 'state' => $after, 'state_before_work' => $before['state'], 'work' => $work];
     }
 
+    /** Outbox rows still to send (pending + leased). Normally 0 in standby; > 0 after a stand-down (K2). */
+    private function openOutbox(): int
+    {
+        return EdgeSyncOutbox::on('tenant')->whereIn('state', [EdgeSyncOutbox::STATE_PENDING, EdgeSyncOutbox::STATE_LEASED])->count();
+    }
+
     /** The heartbeat loop stamped state/authority.json within 2 × interval (an unreadable file = not alive → the worker beats). */
     private function loopAlive(int $interval): bool
     {
@@ -111,16 +126,25 @@ class EdgeAuthorityTick
         }
     }
 
-    /** The K1 health block for a worker-sent (fallback) beat; null (omitted) when it cannot be assessed. */
-    private function health(): ?array
+    /**
+     * The K1 health block for a worker-sent (fallback) beat. Always present (the Cloud shows "Unknown (old Branch Server version)"
+     * for a beat without one): when the assessment itself fails the block says so (db down, cannot take over).
+     */
+    private function health(): array
     {
+        $state = null;
+        try {
+            $state = $this->authority->stateFile()->readFor($this->context->current());
+        } catch (Throwable) {
+            // no state file view: assess() still probes the database itself
+        }
         try {
             $probe = $this->probe ?? app(EdgeLocalDbHealthProbe::class);
-            $state = $this->authority->stateFile()->readFor($this->context->current());
 
             return EdgeLocalDbHealthProbe::toHeartbeatBlock($probe->assess($state, true));
-        } catch (Throwable) {
-            return null;
+        } catch (Throwable $e) {
+            return ['db' => EdgeLocalDbHealthProbe::DOWN, 'can_take_over' => false, 'reason' => 'health check failed (' . class_basename($e) . ')',
+                'since' => now()->toIso8601String(), 'heal' => null];
         }
     }
 

@@ -106,9 +106,12 @@ class EdgeHeartbeatLoopMySqlTest extends MySqlTenantTestCase
 
         // The database returns: the next beat is DB-sourced again and the sequence continues above everything sent.
         $this->localDatabaseUp();
+        $this->assertSame('sick', $this->cloudLease()->edge_health, 'the real Cloud stored the K1 block of the DB-down beats (status line: sick, not "Unknown")');
+        $this->assertStringContainsString('not reachable', (string) $this->cloudLease()->edge_health_reason);
         $this->at(20);
         $c = $this->loop()->beatOnce(20);
         $this->assertSame(['db', 'ok'], [$c['source'], $c['db']]);
+        $this->assertSame('ok', $this->cloudLease()->edge_health);
         $this->assertSame($first + 3, $this->lastBeat()['seq']);
         $this->assertSame($first + 3, (int) $this->meta()->authority_heartbeat_seq, 'meta catches up on the first beat with the DB back');
         $this->assertSame('local_active', $this->lastBeat()['edge_state']);

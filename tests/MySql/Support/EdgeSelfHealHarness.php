@@ -2,6 +2,7 @@
 
 namespace Tests\MySql\Support;
 
+use App\Exceptions\EdgeDetachedException;
 use App\Exceptions\EdgeStaleHeartbeatException;
 use App\Models\Master\EdgeDevice;
 use App\Models\Tenant\Branch;
@@ -21,9 +22,9 @@ use Illuminate\Support\Str;
 /**
  * 0.9.1 SELF-HEAL test harness — Cloud lease + appliance in ONE process on the tenant test DB (the EdgeAutoTakeoverMySqlTest model):
  *
- *   Cloud     = the REAL EdgeAuthorityLeaseService (lease row, seq rules, holder, handback) behind an Http::fake on the heartbeat /
- *               handback URLs; `online` false = the shop's Internet is down; `detached` = the K1 answer of a Cloud whose owner
- *               detached this Branch Server (ack `detached: true`, local_active refused with 409 EDGE_DETACHED);
+ *   Cloud     = the REAL EdgeAuthorityLeaseService (lease row, seq rules, holder, handback, K1 health, K2 detach) behind an Http::fake
+ *               on the heartbeat / handback URLs, answering like EdgeAuthorityApiController; `online` false = the shop's Internet is
+ *               down; detachOnCloud() = the Owner's Detach (acks then say `detached: true`, local_active gets 409 EDGE_DETACHED);
  *   Appliance = the REAL EdgeAuthorityService / EdgeHeartbeatLoop / EdgeOfflineSwitchService / EdgeAuthorityTick on the same DB,
  *               with `edge_local` pointed at it so the 2 s connect probe and the write probe hit a real MySQL;
  *   Clock     = Carbon::setTestNow (both sides read it).
@@ -42,7 +43,6 @@ trait EdgeSelfHealHarness
     protected int $userId;
     protected int $productId;
     protected bool $online = true;
-    protected bool $detached = false;
     protected string $stockWatermark = 'sw:cloud-1';
     /** @var list<array> */
     protected array $beats = [];
@@ -137,19 +137,26 @@ trait EdgeSelfHealHarness
         if (! $this->online) {
             return Http::failedConnection('the shop internet is down');
         }
-        if ($this->detached && ($body['edge_state'] ?? null) === 'local_active') {
-            return Http::response(['status' => 'refused', 'failure_code' => 'EDGE_DETACHED', 'detach_reason' => 'owner chose Online-only'], 409);
-        }
+        // The real 0.9.1 Cloud (EdgeAuthorityApiController): the K1 health block normalized and stored on the lease, the K2
+        // detach answered on every ack, and a detached device's local_active refused with 409 EDGE_DETACHED (+ facts).
+        $health = is_array($body['health'] ?? null) ? EdgeAuthorityLeaseService::normalizeHealth($body['health']) : null;
         try {
-            $view = $this->asCloudDb(fn () => app(EdgeAuthorityLeaseService::class)->heartbeat($this->cloudDevice(), (int) $body['seq'], (string) $body['edge_state']));
+            $view = $this->asCloudDb(fn () => app(EdgeAuthorityLeaseService::class)->heartbeat($this->cloudDevice(), (int) $body['seq'], (string) $body['edge_state'], $health));
         } catch (EdgeStaleHeartbeatException $e) {
             return Http::response(['status' => 'refused', 'failure_code' => 'STALE_HEARTBEAT', 'seq' => $e->cloudSeq], 409);
+        } catch (EdgeDetachedException $e) {
+            return Http::response(['status' => 'refused', 'failure_code' => $e->getMessage()] + $e->facts, 409);
         } catch (\RuntimeException $e) {
             return Http::response(['status' => 'refused', 'failure_code' => $e->getMessage()], 409);
         }
-        $extra = $this->detached ? ['detached' => true, 'detached_at' => now()->toIso8601String(), 'detach_reason' => 'owner chose Online-only'] : [];
 
-        return Http::response(['status' => 'ok', 'cloud_config_revision' => 1, 'stock_watermark' => $this->stockWatermark] + $extra + $view);
+        return Http::response(['status' => 'ok', 'cloud_config_revision' => 1, 'stock_watermark' => $this->stockWatermark] + $view);
+    }
+
+    /** The Owner presses Detach on the Cloud (the real K2 service: release + mark; typed confirmation given). */
+    protected function detachOnCloud(string $reason = 'owner chose Online-only'): void
+    {
+        $this->asCloudDb(fn () => app(EdgeAuthorityLeaseService::class)->detach($this->branchId, $this->shDevice, $this->userId, $reason, true));
     }
 
     /** The Cloud's database is never the appliance's: while the appliance's MySQL is "down" the Cloud still answers. */

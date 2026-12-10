@@ -164,18 +164,23 @@ class EdgeOfflineSwitchMySqlTest extends MySqlTenantTestCase
 
     public function test_a_detached_branch_server_is_refused_with_a_clear_message(): void
     {
-        $this->detached = true;
+        $this->assertTrue($this->beat()['ok']);
+        $this->detachOnCloud();
+        $this->at(20);
         $this->assertTrue($this->beat()['ok']);
         $this->assertTrue($this->file()['detached'], 'the K1 ack said detached — kept in the state file');
         $this->assertSame('owner chose Online-only', $this->file()['detach_reason']);
+        $this->assertNotNull($this->file()['detached_at'], 'the Cloud\'s own detach time is kept too');
         $this->at(20);
         $this->beat();
         $this->assertFalse($this->lastBeat()['health']['can_take_over'], 'a detached box never offers to take over');
+        $this->assertSame('ok', $this->cloudLease()->edge_health, 'the real Cloud stored the K1 health block of the beat');
 
         $r = $this->switch()->request('Switch Owner (SH1)', $this->userId);
         $this->assertSame(['detached', false], [$r['outcome'], $r['ok']]);
-        $this->assertStringContainsString('DETACHED on the Cloud', $r['message']);
-        $this->assertStringContainsString('re-attach', $r['message']);
+        $this->assertStringStartsWith(EdgeAuthorityService::DETACHED_MESSAGE, $r['message']);
+        $this->assertStringContainsString('Reason: owner chose Online-only.', $r['message']);
+        $this->assertStringContainsString('re-attaches', $r['message']);
 
         $this->online = false;
         $this->at(200);
@@ -183,7 +188,7 @@ class EdgeOfflineSwitchMySqlTest extends MySqlTenantTestCase
             $this->authority()->takeOver(true, 'cli', false, null);
             $this->fail('a detached Branch Server never takes over');
         } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('DETACHED on the Cloud', $e->getMessage());
+            $this->assertStringStartsWith('The Owner detached this Branch Server on the Cloud — use the Online POS.', $e->getMessage());
         }
         $this->assertSame('standby', $this->state());
         $this->assertSame('cloud', $this->cloudLease()->holder, 'the branch never moved to this box');
@@ -194,12 +199,58 @@ class EdgeOfflineSwitchMySqlTest extends MySqlTenantTestCase
     {
         $this->assertTrue($this->beat()['ok']);
         $this->switch()->request('Switch Owner (SH1)', $this->userId);
-        $this->detached = true;      // the owner detached it between the press and the worker's step (Cloud answers 409 EDGE_DETACHED)
+        $this->detachOnCloud();      // the owner detached it between the press and the worker's step (Cloud answers 409 EDGE_DETACHED)
         $step = $this->switch()->advance('test-worker');
         $this->assertSame(['failed', 'detached'], [$step['status'], $step['reason']], json_encode($step));
+        $this->assertSame('local_active', $this->lastBeat()['edge_state'], 'the cooperative beat was the one refused');
         $this->assertSame('standby', $this->state());
-        $this->assertStringContainsString('DETACHED', (string) $this->switch()->status()['switch']['message']);
+        $message = (string) $this->switch()->status()['switch']['message'];
+        $this->assertStringStartsWith(EdgeAuthorityService::DETACHED_MESSAGE, $message);
+        $this->assertStringContainsString('owner chose Online-only', $message, 'the reason came with the 409 answer');
         $this->assertSame('cloud', $this->cloudLease()->holder);
+    }
+
+    public function test_a_detach_seen_while_the_database_is_down_stands_the_file_down_first_and_the_database_follows(): void
+    {
+        $this->assertTrue($this->beat()['ok']);
+        $this->online = false;
+        $this->at(91);
+        $this->authority()->takeOver(true, 'cli supervisor', false, null);
+        $this->assertSame('local_active', $this->state());
+
+        // The Internet is back and the Owner detaches this box — while its own MySQL is down (the loop beats from the file).
+        $this->online = true;
+        $this->detachOnCloud('PC failing');
+        $this->localDatabaseDown();
+        $this->at(20);
+        $this->beat();
+        $this->assertSame('local_active', $this->lastBeat()['edge_state']);
+        $file = $this->file();
+        $this->assertSame(['standby', true, 'PC failing'], [$file['edge_state'], $file['detached'], $file['detach_reason']], 'the FILE stood down on the 409');
+        $this->assertSame(['detached by Owner on the Cloud', 'local_active'], [$file['stand_down']['reason'], $file['stand_down']['from_state']]);
+        $this->at(20);
+        $this->assertTrue($this->beat()['ok'], 'the next beat is a plain standby beat — no 409 loop');
+        $this->assertSame('standby', $this->lastBeat()['edge_state']);
+
+        // The DB is back: the till already refuses (the file says detached) before edge_local_meta catches up …
+        $this->localDatabaseUp();
+        $this->assertSame('local_active', $this->state());
+        try {
+            $this->authority()->assertLocalMutationAllowed();
+            $this->fail('a detached Branch Server never sells');
+        } catch (\RuntimeException $e) {
+            $this->assertStringStartsWith(EdgeAuthorityService::DETACHED_MESSAGE, $e->getMessage());
+        }
+        // … and the worker's reconcile finishes the stand-down in edge_local_meta (never copies local_active back into the file).
+        $this->assertSame('stood_down', $this->authority()->reconcileStateFile());
+        $this->assertSame('standby', $this->state());
+        $this->assertStringStartsWith('detached by Owner on the Cloud: PC failing', (string) $this->meta()->authority_state_reason);
+        $this->at(20);
+        $this->assertTrue($this->beat()['ok']);
+        $this->assertSame('standby', $this->lastBeat()['edge_state']);
+        $this->assertSame(1, count(array_filter($this->beats, fn (array $b) => ($b['edge_state'] ?? null) === 'local_active')), 'one refused local_active beat, then standby');
+        $this->assertSame('cloud', $this->cloudLease()->holder);
+        $this->assertFalse($this->cloudFenced());
     }
 
     public function test_takeover_writes_the_state_file_before_the_database_and_fails_closed_without_it(): void
