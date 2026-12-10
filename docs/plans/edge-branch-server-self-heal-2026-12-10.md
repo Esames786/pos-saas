@@ -342,3 +342,15 @@ The owner chose one install over a separate manual repair. The steps below are w
   - K6, K9;
   - backup coverage and merge-restore;
   - the outbox, credential and customer journal hooks.
+
+### W8. Email alert, back in scope (10 Dec ~19:00 PKT)
+
+- The POS session tested the production login for `info@bingoopos.com` and it works; the 535 failure no longer happens. The alert uses that platform mailer.
+- **Owner:** S1. The design replaces the "parked" note in W7.
+- **Command:** `edge:alerts:watch`, every minute, inside the Cloud-only scheduler guard.
+- **Episodes:** each sends one email.
+  - **Silent:** more than 120 s with no heartbeat, **and** either a shift is open or a sale was refused during the silence. The nightly switch-off stays quiet.
+  - **Sick:** for more than 60 s.
+  - **Back to normal:** after an alerted episode.
+- **Sending:** inline, not queued. A failed send retries the next minute.
+- **Recipients:** the platform list `EDGE_ALERT_EMAILS`, plus an Owner-only "Alert email" field on Settings → Offline Edge.
