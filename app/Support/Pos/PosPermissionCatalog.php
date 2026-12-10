@@ -150,6 +150,9 @@ final class PosPermissionCatalog
             'edge' => 'none — Cloud-only (the branch CA certificate download)',
             'online' => 'GET /settings/offline-edge/branches/{branch}/ca.crt — OfflineEdgeController@caCertificate',
         ],
+        // EDGE 0.9.1 (K2 + W8): tenant.offline-edge.detach / .reattach / .alert-email are deliberately NOT catalogued — they are
+        // OWNER-ONLY Cloud controls (TenantProvisioner's Owner list + the deploy route-catalog sync to the Owner), never part of a
+        // cashier / manager / finance template, and no Edge code checks them.
         'tenant.sales-orders.split-bill' => [
             'groups' => ['cashier'],
             'edge' => 'shared POS view resources/views/tenant/pos/partials/table-board.blade.php @can (Split Bill button) — rendered on Edge from W-B',

@@ -7,6 +7,7 @@ use App\Models\Tenant\Branch;
 use App\Models\Tenant\EdgeBranchAuthorityLease;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use App\Exceptions\EdgeDetachedException;
 use App\Exceptions\EdgeStaleHeartbeatException;
 use RuntimeException;
 
@@ -24,6 +25,15 @@ use RuntimeException;
  *    returns the lease to the Cloud. A stale/replayed heartbeat (sequence not increasing) is refused.
  *  - An operator may RELEASE a dead appliance's lease (Cloud CLI, audited) — the only way past a fence when the
  *    appliance will never heartbeat again. Nothing here is "last write wins".
+ *
+ * EDGE 0.9.1 SELF-HEAL (10 Dec 2026 — a corrupt appliance database silenced the heartbeat and paused the Online POS 34 min):
+ *  - K1 HEALTH: a beat may carry the appliance's own health (`health` block, validated apart from the beat by the controller,
+ *    an invalid block dropped); it is stored on the lease (ok | sick | healing). A SICK appliance that keeps beating renews the
+ *    lease like any standby beat: the Online POS keeps selling. Silence still fences (the split-sale rule).
+ *  - K2 DETACH: the Owner may DETACH a branch from its Branch Server (Settings → Offline Edge). It runs the same release as
+ *    the operator command and marks the lease; while marked, blocksCloud() answers false FIRST and no later heartbeat can
+ *    undo it (unlike a plain release); a detached device's `local_active` is refused. Re-attach clears the mark; the fence is
+ *    re-armed by the device's next beat.
  */
 class EdgeAuthorityLeaseService
 {
@@ -32,18 +42,26 @@ class EdgeAuthorityLeaseService
         return max(15, (int) config('edge.authority.ttl_seconds', 120));
     }
 
+    /** K2 — a beat older than this (or none) means the Branch Server is SILENT (Re-attach warns; the status line says so). */
+    public const SILENT_AFTER_SECONDS = 120;
+
     /**
      * Accept (or refuse) one heartbeat from the branch's ACTIVE device and return the lease as the Cloud sees it.
      *
+     * EDGE 0.9.1 — $health is the VALIDATED, normalized K1 block (normalizeHealth) or null (a 0.9.0 appliance, or a block that
+     * failed validation): null leaves edge_health / _reason / _at exactly as they are. While the branch is DETACHED (K2) the beat
+     * is stored as usual but can never fence, and `local_active` is refused (EdgeDetachedException → 409 EDGE_DETACHED).
+     *
+     * @param  array{edge_health:string, edge_health_reason:?string}|null  $health
      * @return array{holder:string, edge_state:string, lease_ttl_seconds:int, expires_in_seconds:int, seq:int, server_time:string, fenced:bool}
      */
-    public function heartbeat(EdgeDevice $device, int $seq, string $edgeState): array
+    public function heartbeat(EdgeDevice $device, int $seq, string $edgeState, ?array $health = null): array
     {
         if (! in_array($edgeState, [EdgeBranchAuthorityLease::EDGE_STANDBY, EdgeBranchAuthorityLease::EDGE_LOCAL_ACTIVE, EdgeBranchAuthorityLease::EDGE_HANDING_BACK], true)) {
             throw new RuntimeException('EDGE_STATE_INVALID');
         }
 
-        return DB::connection('tenant')->transaction(function () use ($device, $seq, $edgeState) {
+        return DB::connection('tenant')->transaction(function () use ($device, $seq, $edgeState, $health) {
             $lease = $this->lockedLease((int) $device->branch_id, (string) $device->public_uuid);
 
             // A replayed or out-of-order beat can never extend or move authority.
@@ -60,12 +78,31 @@ class EdgeAuthorityLeaseService
                 // and advances. A LOWER sequence is still refused above.
                 return $this->view($lease);
             }
+            // K2 — the Cloud never hands authority to a DETACHED Branch Server. Refused before anything is written; the answer
+            // says when and why (a 0.9.1 appliance shows "Online-only (detached)"; its outbox keeps syncing — ingestion never
+            // asks the lease).
+            if ($lease->isDetached() && $edgeState === EdgeBranchAuthorityLease::EDGE_LOCAL_ACTIVE) {
+                Log::warning('[edge-authority] local_active refused: the branch is DETACHED', [
+                    'branch_id' => (int) $lease->branch_id, 'device' => (string) $device->public_uuid, 'seq' => $seq,
+                    'detached_at' => $lease->detached_at?->toIso8601String(),
+                ]);
+                throw new EdgeDetachedException([
+                    'detached' => true, 'detached_at' => $lease->detached_at?->toIso8601String(),
+                    'detach_reason' => $lease->detach_reason !== null ? (string) $lease->detach_reason : null, 'seq' => $current,
+                ]);
+            }
             // Another device cannot heartbeat this branch's lease (the active slot is the only device the Cloud pairs).
             if ($lease->device_public_uuid !== (string) $device->public_uuid) {
                 $lease->device_public_uuid = (string) $device->public_uuid;
             }
 
             $now = now();
+            // K1 — what the Branch Server says about its own database; a beat without a (valid) block changes nothing here.
+            if ($health !== null) {
+                $lease->edge_health = $health['edge_health'];
+                $lease->edge_health_reason = $health['edge_health_reason'];
+                $lease->edge_health_at = $now;
+            }
             $ttl = $this->ttlSeconds();
             $lease->heartbeat_seq = $seq;
             $lease->last_heartbeat_at = $now;
@@ -112,6 +149,34 @@ class EdgeAuthorityLeaseService
         'envelope_versions' => [20, 64],
         'capabilities' => [100, 100],
     ];
+
+    /** K1 — the appliance's `health.db` values and how the Cloud stores each. */
+    public const HEALTH_DB_MAP = [
+        'ok' => EdgeBranchAuthorityLease::HEALTH_OK,
+        'down' => EdgeBranchAuthorityLease::HEALTH_SICK,
+        'corrupt' => EdgeBranchAuthorityLease::HEALTH_SICK,
+        'healing' => EdgeBranchAuthorityLease::HEALTH_HEALING,
+    ];
+
+    public const HEALTH_REASON_MAX = 190;
+
+    /**
+     * K1 — the stored form of an ALREADY VALIDATED health block: {db, reason, …} → edge_health + edge_health_reason. Only
+     * `db` and `reason` are stored; can_take_over / since / heal are the appliance's own business (validated, not kept).
+     *
+     * @return array{edge_health:string, edge_health_reason:?string}|null  null when `db` is not a known value
+     */
+    public static function normalizeHealth(array $health): ?array
+    {
+        $stored = self::HEALTH_DB_MAP[(string) ($health['db'] ?? '')] ?? null;
+        if ($stored === null) {
+            return null;
+        }
+        $reason = $health['reason'] ?? null;
+        $reason = is_scalar($reason) && trim((string) $reason) !== '' ? mb_substr(trim((string) $reason), 0, self::HEALTH_REASON_MAX) : null;
+
+        return ['edge_health' => $stored, 'edge_health_reason' => $reason];
+    }
 
     /**
      * The canonical (allowlisted, ordered) form of an ALREADY VALIDATED build block — the thing that is hashed and stored.
@@ -278,15 +343,108 @@ class EdgeAuthorityLeaseService
                 throw new RuntimeException($refusal);
             }
             Log::warning('[edge-authority] operator lease RELEASED (the Cloud is the branch writer again)', $facts);
-            $lease->holder = EdgeBranchAuthorityLease::HOLDER_CLOUD;
-            $lease->edge_state = EdgeBranchAuthorityLease::EDGE_STANDBY;
-            $lease->fenced_at = null;
-            $lease->released_at = now();
-            $lease->release_reason = mb_substr(trim($reason) . ($by ? " (by {$by})" : ''), 0, 255);
-            $lease->expires_at = null; // no live lease until the appliance heartbeats again
-            $lease->save();
+            $this->applyRelease($lease, trim($reason) . ($by ? " (by {$by})" : ''));
 
             return $this->view($lease);
+        });
+    }
+
+    /** The release itself (operator command AND Owner Detach): the Cloud is the writer, no live lease until the next beat. */
+    private function applyRelease(EdgeBranchAuthorityLease $lease, string $reasonText): void
+    {
+        $lease->holder = EdgeBranchAuthorityLease::HOLDER_CLOUD;
+        $lease->edge_state = EdgeBranchAuthorityLease::EDGE_STANDBY;
+        $lease->fenced_at = null;
+        $lease->released_at = now();
+        $lease->release_reason = mb_substr($reasonText, 0, 255);
+        $lease->expires_at = null; // no live lease until the appliance heartbeats again
+        $lease->save();
+    }
+
+    /** Refusal codes of an Owner Detach / Re-attach (K2). */
+    public const DETACH_ALREADY_DETACHED = 'ALREADY_DETACHED';
+    public const DETACH_NEEDS_TYPED_CONFIRMATION = 'DETACH_NEEDS_TYPED_CONFIRMATION';
+    public const DETACH_NO_BRANCH_SERVER = 'NO_BRANCH_SERVER';
+    public const REATTACH_NOT_DETACHED = 'NOT_DETACHED';
+
+    /**
+     * K2 — the Owner DETACHES a branch from its Branch Server: the Online POS never waits for it again until Re-attach.
+     *
+     * Under the row lock: refuse when already detached; when the Branch Server HOLDS authority (it is selling offline) refuse
+     * unless the Owner typed the second confirmation ($typedConfirmation); then mark detached_at / _by / reason and run the same
+     * release as the operator command. The release preconditions of the command are deliberately NOT applied: a live lease is
+     * what an owner detaches when the PC is sick but still beating, and the mark itself is what keeps the branch safe afterwards —
+     * the Cloud refuses `local_active` from a detached device, so authority can never move to it. The device's outbox is
+     * untouched: sale / return / supplier-finance / purchase-return ingestion never consults the lease.
+     * A branch whose paired device never beat gets a lease row created already detached ($deviceUuid names that device).
+     *
+     * @return array{lease:array, was_edge_holder:bool, last_heartbeat_at:?string}
+     */
+    public function detach(int $branchId, string $deviceUuid, int $userId, ?string $reason, bool $typedConfirmation): array
+    {
+        return DB::connection('tenant')->transaction(function () use ($branchId, $deviceUuid, $userId, $reason, $typedConfirmation) {
+            $lease = EdgeBranchAuthorityLease::on('tenant')->where('branch_id', $branchId)->lockForUpdate()->first();
+            if (! $lease) {
+                if (trim($deviceUuid) === '') {
+                    throw new RuntimeException(self::DETACH_NO_BRANCH_SERVER);
+                }
+                $lease = $this->lockedLease($branchId, $deviceUuid);
+            }
+            if ($lease->isDetached()) {
+                throw new RuntimeException(self::DETACH_ALREADY_DETACHED);
+            }
+            $wasEdgeHolder = $lease->holder === EdgeBranchAuthorityLease::HOLDER_EDGE;
+            if ($wasEdgeHolder && ! $typedConfirmation) {
+                throw new RuntimeException(self::DETACH_NEEDS_TYPED_CONFIRMATION);
+            }
+            $reason = $reason !== null && trim($reason) !== '' ? mb_substr(trim($reason), 0, 190) : null;
+            $facts = [
+                'branch_id' => $branchId, 'device' => (string) $lease->device_public_uuid, 'holder' => (string) $lease->holder,
+                'edge_state' => (string) $lease->edge_state, 'seq' => (int) $lease->heartbeat_seq,
+                'last_heartbeat_at' => $lease->last_heartbeat_at?->toIso8601String(), 'reason' => $reason, 'by_user_id' => $userId,
+                'typed_confirmation' => $typedConfirmation,
+            ];
+            Log::warning('[edge-authority] lease RELEASED by Owner DETACH (the Cloud is the branch writer; never fenced until Re-attach)', $facts);
+            $lease->detached_at = now();
+            $lease->detached_by_user_id = $userId;
+            $lease->detach_reason = $reason;
+            $this->applyRelease($lease, 'Detached by the owner' . ($reason ? ': ' . $reason : '') . " (by user #{$userId})");
+
+            return ['lease' => $this->view($lease), 'was_edge_holder' => $wasEdgeHolder, 'last_heartbeat_at' => $facts['last_heartbeat_at']];
+        });
+    }
+
+    /**
+     * K2 — Re-attach: clear the three detach columns. Never refused for silence (the caller warns): a SILENT device's lease is
+     * left released (no live lease), so the fence is re-armed by that device's NEXT beat, exactly as after a release — the Online
+     * POS is not paused by the click itself. A device that is beating keeps its live lease and is protected again at once.
+     *
+     * @return array{lease:array, silent_seconds:?int, last_heartbeat_at:?string}  silent_seconds = age of the last beat (null = never)
+     */
+    public function reattach(int $branchId, int $userId): array
+    {
+        return DB::connection('tenant')->transaction(function () use ($branchId, $userId) {
+            $lease = EdgeBranchAuthorityLease::on('tenant')->where('branch_id', $branchId)->lockForUpdate()->first();
+            if (! $lease || ! $lease->isDetached()) {
+                throw new RuntimeException(self::REATTACH_NOT_DETACHED);
+            }
+            $silent = $lease->last_heartbeat_at ? max(0, now()->getTimestamp() - $lease->last_heartbeat_at->getTimestamp()) : null;
+            Log::warning('[edge-authority] Owner RE-ATTACH (the lease fences again from the Branch Server\'s next beat)', [
+                'branch_id' => $branchId, 'device' => (string) $lease->device_public_uuid, 'by_user_id' => $userId,
+                'detached_at' => $lease->detached_at?->toIso8601String(), 'last_heartbeat_at' => $lease->last_heartbeat_at?->toIso8601String(),
+                'silent_seconds' => $silent,
+            ]);
+            $lease->detached_at = null;
+            $lease->detached_by_user_id = null;
+            $lease->detach_reason = null;
+            if ($lease->last_heartbeat_at === null || $lease->isExpired()) {
+                // No live lease: stay released until the device beats again (never fence on the click).
+                $this->applyRelease($lease, "Re-attached by the owner (by user #{$userId}); protection resumes at the next heartbeat");
+            } else {
+                $lease->save();
+            }
+
+            return ['lease' => $this->view($lease), 'silent_seconds' => $silent, 'last_heartbeat_at' => $lease->last_heartbeat_at?->toIso8601String()];
         });
     }
 
@@ -296,11 +454,15 @@ class EdgeAuthorityLeaseService
      *   holder = edge            → yes (the appliance is the writer until handback)
      *   lease lapsed (expired)   → yes (the Cloud can no longer prove it is the sole writer)
      *   released / no lease row  → no  (no appliance in the picture, or an operator released a dead one)
+     *   detached (K2)            → no, FIRST — the Owner detached the Branch Server; no heartbeat undoes it
      */
     public function blocksCloud(Branch $branch): bool
     {
         $lease = EdgeBranchAuthorityLease::on('tenant')->where('branch_id', (int) $branch->id)->first();
-        if (! $lease || $lease->isReleased()) {
+        if (! $lease || $lease->isDetached()) {
+            return false;
+        }
+        if ($lease->isReleased()) {
             return false;
         }
         if ($lease->holder === EdgeBranchAuthorityLease::HOLDER_EDGE) {
@@ -355,8 +517,13 @@ class EdgeAuthorityLeaseService
             'expires_in_seconds' => $lease->expires_at ? max(0, $lease->expires_at->getTimestamp() - $now->getTimestamp()) : 0,
             'seq' => (int) $lease->heartbeat_seq,
             'server_time' => $now->toIso8601String(),
-            'fenced' => $lease->holder === EdgeBranchAuthorityLease::HOLDER_EDGE || ($lease->last_heartbeat_at !== null && $lease->isExpired() && ! $lease->isReleased()),
+            'fenced' => ! $lease->isDetached()
+                && ($lease->holder === EdgeBranchAuthorityLease::HOLDER_EDGE || ($lease->last_heartbeat_at !== null && $lease->isExpired() && ! $lease->isReleased())),
             'released' => $lease->isReleased(),
+            // K1 — the Owner's Detach, told to the appliance on every answer (a 0.9.0 appliance ignores these keys).
+            'detached' => $lease->isDetached(),
+            'detached_at' => $lease->detached_at?->toIso8601String(),
+            'detach_reason' => $lease->detach_reason !== null ? (string) $lease->detach_reason : null,
         ];
     }
 }
