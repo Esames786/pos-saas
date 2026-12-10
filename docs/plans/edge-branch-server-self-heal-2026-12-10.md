@@ -327,3 +327,18 @@ The owner chose one install over a separate manual repair. The steps below are w
   - S1: `pos_test_master_e10s1` / `pos_test_tenant_e10s1_edge` / `pos_test_edge_local_e10s1`;
   - S2 and S3: the same pattern with `e10s2` and `e10s3`.
 - Targeted classes only, one run at a time per stream. The full MySQL gate is run by the lead after integration.
+
+### K9. Own-data recovery (S4 provides, S3 calls), added at stream start
+
+- **Owner:** S4. The class is `App\Services\Edge\SelfHeal\EdgeOwnDataRecovery`. If S3 defines `App\Services\Edge\SelfHeal\EdgeOwnDataRecoveryContract`, S4's class implements it.
+- **`captureFromLiveDb()`:** reads the old DB table by table while it is still readable.
+  - It exports the appliance-only data to an encrypted file under `<data_root>/heal/`: unsynced outbox, PINs, local customers, meta binding and authority, and open local orders and shifts.
+  - A corrupt table is reported, never fatal.
+- **`restoreInto(?file)`:** works on a fresh, bootstrapped schema.
+  - Source: the captured file, else the newest decryptable backup. The journal replay comes after either.
+  - It merges and never deletes, and it maps PIN credentials to the new activation epoch.
+- **`unsyncedEventCount()`:** comes from the DB, or else from the journal. It is null when unknown.
+- **Fourth stream:** S4 Journal + own-data recovery, worktree `pos-saas-e10-s4` / branch `e10/s4-journal`, DB set `e10s4`. S4 owns:
+  - K6, K9;
+  - backup coverage and merge-restore;
+  - the outbox, credential and customer journal hooks.

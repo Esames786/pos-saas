@@ -9,7 +9,7 @@ use Throwable;
 /**
  * EDGE 0.9.1 SELF-HEAL — K3: the appliance's authority state OUTSIDE MySQL.
  *
- * 10 Dec 2026 (Khatri): the local InnoDB `sales_orders` broke, mysqld died on every insert, and because the heartbeat read
+ * 10 Dec 2026 (a pilot shop): the local InnoDB `sales_orders` broke, mysqld died on every insert, and because the heartbeat read
  * its seq/state from `edge_local_meta` the Branch Server went SILENT, so the Cloud fenced the shop's Online POS. This file
  * lets the heartbeat (and the self-heal) know who holds authority without the database:
  *
