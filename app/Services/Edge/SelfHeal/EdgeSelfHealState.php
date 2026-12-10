@@ -47,6 +47,9 @@ class EdgeSelfHealState
         'log_cursor' => null,
         'unreachable_since' => null,
         'last_good_at' => null,
+        'rebuilt_at' => null,       // when the local database was last REPLACED (done): enrolment assertions issued before it are stale
+        'action_needed' => null,    // the one thing a person must do after a heal (e.g. re-enrol PINs of an older activation)
+        'journal_checkpoint' => null,
         'facts' => [],              // cached non-secret facts for the health report (service recovery, my.ini durability)
         'kept' => [],               // broken artefacts kept: [{kind, path|schema, created_at, heal_id, own_data_proven}]
     ];
@@ -96,20 +99,41 @@ class EdgeSelfHealState
         return $this->file->directory() . DIRECTORY_SEPARATOR . self::REQUEST_FILE;
     }
 
-    /** The pending heal request, or null. An unreadable request file still counts (reason "unreadable request"). */
+    /**
+     * The pending heal request, or null. Only the file's existence and `reason` are relied on: the heartbeat loop writes
+     * {requested_at, reason}, the backup {v, requested_at, requested_by, reason, updates[]} and appends to an existing one.
+     * An unreadable request file still counts (reason "unreadable request file").
+     */
     public function request(): ?array
     {
         $p = $this->requestPath();
+        clearstatcache(true, $p);
         if (! is_file($p)) {
             return null;
         }
         $doc = json_decode((string) @file_get_contents($p), true);
         if (! is_array($doc)) {
-            return ['requested_at' => null, 'reason' => 'unreadable request file', 'mtime' => @filemtime($p) ?: null];
+            return ['requested_at' => null, 'reason' => 'unreadable request file', 'by' => null, 'mtime' => @filemtime($p) ?: null];
         }
+        $reason = is_scalar($doc['reason'] ?? null) && trim((string) $doc['reason']) !== '' ? (string) $doc['reason'] : 'requested';
 
-        return ['requested_at' => isset($doc['requested_at']) ? (string) $doc['requested_at'] : null,
-            'reason' => mb_substr((string) ($doc['reason'] ?? 'requested'), 0, 190), 'mtime' => @filemtime($p) ?: null];
+        return ['requested_at' => is_scalar($doc['requested_at'] ?? null) ? (string) $doc['requested_at'] : null,
+            'reason' => mb_substr($reason, 0, 190), 'by' => is_scalar($doc['requested_by'] ?? null) ? mb_substr((string) $doc['requested_by'], 0, 40) : null,
+            'mtime' => @filemtime($p) ?: null];
+    }
+
+    /** A completed rebuild serves every request: the file is renamed to heal.request.served (kept, the newest only). */
+    public function serveRequest(string $healId): void
+    {
+        $p = $this->requestPath();
+        if (! is_file($p)) {
+            return;
+        }
+        $served = $p . '.served';
+        @unlink($served);
+        if (! @rename($p, $served)) {
+            @unlink($p);
+        }
     }
 
     /** Remove the request this heal consumed — never a NEWER one the heartbeat loop wrote meanwhile. */

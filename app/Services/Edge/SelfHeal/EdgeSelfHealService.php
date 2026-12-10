@@ -68,6 +68,9 @@ class EdgeSelfHealService
 
     private CarbonImmutable $now;
 
+    /** True when the caller fixed the clock (tests): the completion time then stays the fixed time too. */
+    private bool $clockFixed = false;
+
     private string $mode = self::MODE_IF_NEEDED;
 
     /** @var array<int,string> secrets to scrub from any captured process output */
@@ -89,6 +92,7 @@ class EdgeSelfHealService
     public function run(array $opts = []): array
     {
         $this->mode = (string) ($opts['mode'] ?? self::MODE_IF_NEEDED);
+        $this->clockFixed = isset($opts['now']);
         $this->now = $opts['now'] ?? CarbonImmutable::now();
         if (! (bool) config('edge.self_heal.enabled', true)) {
             return $this->out('disabled', 0, null, 'the self-heal is switched off (EDGE_SELF_HEAL_ENABLED=false)');
@@ -203,7 +207,7 @@ class EdgeSelfHealService
             'phase' => 'detecting', 'started_at' => $this->now->toIso8601String(), 'finished_at' => null, 'result' => null,
             'detail' => mb_substr($det['detail'], 0, 190), 'heal_id' => $healId, 'kind' => $det['kind'], 'reasons' => array_column($det['findings'], 'what'),
             'attempts' => 0, 'next_retry_at' => null, 'retryable' => null, 'request' => $det['request'], 'bookmarks' => [],
-            'own_data' => null, 'log_cursor' => $det['log_cursor'] ?? $h['log_cursor'], 'unreachable_since' => $det['unreachable_since'] ?? null,
+            'own_data' => null, 'log_cursor' => $det['log_cursor'] ?? $h['log_cursor'], 'unreachable_since' => $det['unreachable_since'] ?? null, 'action_needed' => null,
         ]);
         Log::warning('[edge-selfheal] starting a repair', ['heal_id' => $healId, 'kind' => $det['kind'], 'findings' => array_column($det['findings'], 'what')]);
 
@@ -369,7 +373,7 @@ class EdgeSelfHealService
         // The request is consumed only by a conclusive answer: a clean full check (false alarm) or a box with no Edge schema to
         // check. While MySQL is still recovering or the check was inconclusive it stays, and the next run looks again.
         $unbound = ($det['probe']['reachable'] ?? false) && ! ($det['probe']['schema_present'] ?? false);
-        if ($det['request'] !== null && (($det['false_alarm'] ?? false) || $unbound)) {
+        if ($this->mode !== self::MODE_CHECK_ONLY && $det['request'] !== null && (($det['false_alarm'] ?? false) || $unbound)) {
             $this->ctx->state->clearRequest($det['request']);
             $values['last_check'] = ['result' => 'false_alarm', 'detail' => $det['detail']];
             $write = true;
@@ -532,8 +536,9 @@ class EdgeSelfHealService
             $capture = $this->captureOwnData();
         }
         $complete = $census !== null && ! in_array(null, array_map(fn ($k) => $census[$k], self::OWN_DATA), true);
+        $capCounts = $capture !== null ? self::ownCounts((array) ($capture['counts'] ?? [])) : [];
         $own = ['readable' => $readable, 'census' => $census !== null ? array_intersect_key($census, array_flip(self::OWN_DATA)) : null,
-            'capture' => $capture !== null ? ['ok' => (bool) ($capture['ok'] ?? false), 'file' => $capture['file'] ?? null, 'counts' => (array) ($capture['counts'] ?? []), 'unreadable_tables' => array_values((array) ($capture['unreadable_tables'] ?? []))] : null,
+            'capture' => $capture !== null ? ['ok' => (bool) ($capture['ok'] ?? false), 'file' => $capture['file'] ?? null, 'counts' => $capCounts, 'unreadable_tables' => array_values((array) ($capture['unreadable_tables'] ?? []))] : null,
             'journal_unsynced' => null, 'proven' => false];
         if ($complete) {
             $risky = [];
@@ -541,7 +546,7 @@ class EdgeSelfHealService
                 if ((int) $census[$k] === 0) {
                     continue;
                 }
-                $covered = $capture !== null && ($capture['ok'] ?? false) === true && (int) (($capture['counts'] ?? [])[$k] ?? -1) >= (int) $census[$k]
+                $covered = $capture !== null && ($capture['ok'] ?? false) === true && ($capCounts[$k] ?? -1) >= (int) $census[$k]
                     && array_intersect(self::OWN_DATA_TABLES, (array) ($capture['unreadable_tables'] ?? [])) === [];
                 if (! $covered) {
                     $risky[] = $census[$k] . ' ' . str_replace('_', ' ', $k);
@@ -554,7 +559,12 @@ class EdgeSelfHealService
             $own['proven'] = true;
         } else {
             // The old database cannot be read: only the journal (DB-independent) can account for unsynced events.
-            $journal = $this->ctx->ownData->unsyncedEventCount();
+            try {
+                $this->bindTenant();
+                $journal = $this->ctx->ownData->unsyncedEventCount();
+            } catch (Throwable) {
+                $journal = null;
+            }
             $own['journal_unsynced'] = $journal;
             if ($journal === null) {
                 $this->ctx->state->bookmark('own_data', $own);
@@ -564,6 +574,24 @@ class EdgeSelfHealService
         }
         $this->ctx->state->bookmark('own_data', $own);
         $this->ctx->state->put(['own_data' => ['proven' => $own['proven'], 'census' => $own['census'], 'journal_unsynced' => $own['journal_unsynced'], 'capture_ok' => $own['capture']['ok'] ?? null]]);
+    }
+
+    /**
+     * K9 capture counts per census category: the category keys, or the table names the S4 capture reports (its edge_sync_outbox
+     * count is the UNSYNCED rows; customers counts every captured customer, a superset of the local ones).
+     *
+     * @return array<string,int>
+     */
+    public static function ownCounts(array $counts): array
+    {
+        $pick = fn (string $key, string $table) => isset($counts[$key]) ? (int) $counts[$key] : (isset($counts[$table]) ? (int) $counts[$table] : null);
+        $out = [
+            EdgeOwnDataRecoveryContract::COUNT_OUTBOX_UNSYNCED => $pick(EdgeOwnDataRecoveryContract::COUNT_OUTBOX_UNSYNCED, 'edge_sync_outbox'),
+            EdgeOwnDataRecoveryContract::COUNT_CREDENTIALS => $pick(EdgeOwnDataRecoveryContract::COUNT_CREDENTIALS, 'edge_local_user_credentials'),
+            EdgeOwnDataRecoveryContract::COUNT_LOCAL_CUSTOMERS => $pick(EdgeOwnDataRecoveryContract::COUNT_LOCAL_CUSTOMERS, 'customers'),
+        ];
+
+        return array_filter($out, fn ($v) => $v !== null);
     }
 
     private function captureOwnData(): array
@@ -881,21 +909,26 @@ class EdgeSelfHealService
         } catch (Throwable $e) {
             $r = ['ok' => false, 'source' => null, 'counts' => [], 'missing' => [], 'error' => mb_substr($e->getMessage(), 0, 200)];
         }
-        $counts = (array) ($r['counts'] ?? []);
-        $summary = ['ok' => (bool) ($r['ok'] ?? false), 'source' => $r['source'] ?? null, 'counts' => $counts, 'missing' => array_values((array) ($r['missing'] ?? [])), 'error' => $r['error'] ?? null];
+        // Counted again in the REBUILT database (the same census as before the move): the proof does not rest on K9's own report.
+        $after = $this->ctx->db->census(5);
+        $notes = array_values(array_map(fn ($m) => mb_substr((string) $m, 0, 240), array_slice((array) ($r['missing'] ?? []), 0, 12)));
+        $summary = ['ok' => (bool) ($r['ok'] ?? false), 'source' => $r['source'] ?? null, 'present' => array_intersect_key($after, array_flip(self::OWN_DATA)),
+            'notes' => $notes, 'error' => isset($r['error']) ? mb_substr((string) $r['error'], 0, 200) : null];
+        // the one human action K9 can report: PINs of an older activation generation (kept, refused at login) -> re-enrol
+        $stale = array_values(array_filter($notes, fn ($m) => str_starts_with($m, 'credentials_stale_epoch')));
+        $summary['action_needed'] = $stale !== [] ? 're-enrol the PIN users in the setup wizard (user step): ' . mb_substr($stale[0], 0, 160) : null;
         $this->ctx->state->bookmark('restore', $summary);
         if (! $nothingOwned) {
             $short = [];
             if (! $summary['ok']) {
-                $short[] = 'restore failed' . ($summary['error'] ? ' (' . mb_substr((string) $summary['error'], 0, 80) . ')' : '');
-            }
-            if ($summary['missing'] !== []) {
-                $short[] = 'missing ' . implode(', ', $summary['missing']);
+                $short[] = 'restore not complete' . ($summary['error'] ? ' (' . mb_substr((string) $summary['error'], 0, 80) . ')' : ($notes !== [] ? ' (' . mb_substr($notes[0], 0, 80) . ')' : ''));
             }
             foreach (self::OWN_DATA as $k) {
                 $need = ($own['proven'] ?? false) === true ? (int) ($census[$k] ?? 0) : ($k === EdgeOwnDataRecoveryContract::COUNT_OUTBOX_UNSYNCED ? (int) ($own['journal_unsynced'] ?? 0) : 0);
-                if ($need > 0 && (int) ($counts[$k] ?? -1) < $need) {
-                    $short[] = $k . ' ' . (int) ($counts[$k] ?? 0) . '/' . $need;
+                if ($need > 0 && ($after[$k] ?? null) === null) {
+                    $short[] = $k . ' unreadable after the restore';
+                } elseif ($need > 0 && (int) $after[$k] < $need) {
+                    $short[] = $k . ' ' . (int) $after[$k] . '/' . $need;
                 }
             }
             if ($short !== []) {
@@ -931,6 +964,9 @@ class EdgeSelfHealService
     private function finish(): array
     {
         $h = $this->ctx->state->heal();
+        // K6: the journal is re-seeded from the rebuilt database BEFORE the writers append to it again (best effort; the hourly
+        // backup maintains it too)
+        [$jCode] = $this->ctx->runner->artisan(['edge:local:journal', '--checkpoint', '--json'], 300);
         $writers = ['ok' => true, 'detail' => 'not stopped'];
         if ($this->bm('writers_stopped', false)) {
             $writers = $this->ctx->writers->start();
@@ -940,12 +976,20 @@ class EdgeSelfHealService
         }
         $this->markKeptProven((string) $h['heal_id']);
         $pruned = $this->pruneKept();
-        $this->ctx->state->clearRequest(is_array($h['request']) ? $h['request'] : null);
+        // every request that led here is served by the rebuild (the backup appends updates to the same file meanwhile)
+        $this->ctx->state->serveRequest((string) $h['heal_id']);
         $source = (string) (($this->bm('bootstrap') ?? [])['source'] ?? 'none');
+        $action = ($this->bm('restore') ?? [])['action_needed'] ?? null;
         $detail = 'database rebuilt (' . $h['kind'] . ', ' . ($source === 'snapshot' ? 'kept snapshot - the Cloud refreshes it when the internet is back' : ($source === 'cloud' ? 'Cloud data' : 'not paired')) . ')'
-            . ($writers['ok'] ? '' : '; writers did not restart: ' . $writers['detail']);
+            . ($writers['ok'] ? '' : '; writers did not restart: ' . $writers['detail'])
+            . ($action !== null ? '; ACTION: ' . $action : '');
+        // the COMPLETION time: a rebuild takes a minute or more and run() froze the clock at its start
+        $done = ($this->clockFixed ? $this->now() : CarbonImmutable::now())->toIso8601String();
         $values = [
-            'phase' => 'done', 'result' => 'healed', 'last_result' => 'healed', 'finished_at' => $this->now()->toIso8601String(), 'last_heal_at' => $this->now()->toIso8601String(),
+            'phase' => 'done', 'result' => 'healed', 'last_result' => 'healed', 'finished_at' => $done, 'last_heal_at' => $done,
+            // by this moment the database was REPLACED (edge_consumed_assertions starts empty): enrolment assertions issued
+            // before it can be refused later on this basis
+            'rebuilt_at' => $done, 'action_needed' => $action, 'journal_checkpoint' => $jCode === 0 ? 'ok' : 'failed (exit ' . $jCode . ')',
             'detail' => mb_substr($detail, 0, 190), 'attempts' => 0, 'next_retry_at' => null, 'retryable' => null, 'writers_stopped' => ! $writers['ok'],
             'last_good_at' => $this->now()->toIso8601String(), 'last_integrity_at' => $this->now()->toIso8601String(), 'unreachable_since' => null,
             'log_cursor' => $this->ctx->logs->endCursor($this->ctx->instance?->errorLogPath()), 'request' => null,

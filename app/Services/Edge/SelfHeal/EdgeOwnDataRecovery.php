@@ -41,7 +41,7 @@ use Throwable;
  * refusing them (the epoch fence). They are kept (never deleted), counted in `activation_epoch.stale_credentials`, and
  * `missing[]` says to re-enrol through the setup wizard's user step (plan §4 step 5).
  */
-class EdgeOwnDataRecovery
+class EdgeOwnDataRecovery implements EdgeOwnDataRecoveryContract
 {
     public const CAPTURE_FORMAT = 'edge-heal-capture-v1';
 

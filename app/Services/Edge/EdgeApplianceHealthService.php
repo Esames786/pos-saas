@@ -553,7 +553,7 @@ class EdgeApplianceHealthService
                 'last_heal_at' => $h['last_heal_at'], 'attempts' => (int) $h['attempts'], 'next_retry_at' => $h['next_retry_at'],
                 'last_check_at' => $h['last_check_at'], 'last_check_result' => is_array($h['last_check']) ? ($h['last_check']['result'] ?? null) : null,
                 'last_integrity_at' => $h['last_integrity_at'], 'last_integrity' => is_array($h['last_integrity']) ? ($h['last_integrity']['verdict'] ?? null) : null,
-                'writers_stopped' => (bool) $h['writers_stopped'],
+                'writers_stopped' => (bool) $h['writers_stopped'], 'rebuilt_at' => $h['rebuilt_at'] ?? null, 'action_needed' => $h['action_needed'] ?? null,
                 'mysql_recovery_configured' => $facts['recovery_configured'] ?? null,
                 'fast_startup_off' => $facts['fast_startup_off'] ?? null,
                 'facts_checked_at' => $facts['checked_at'] ?? null,
@@ -566,6 +566,8 @@ class EdgeApplianceHealthService
                     . ($h['next_retry_at'] ? ' (retries ' . $h['next_retry_at'] . ')' : ' - a person is needed');
             } elseif ($h['phase'] !== null && $h['phase'] !== 'done') {
                 $problems[] = 'The local database is being repaired (' . $h['phase'] . ').';
+            } elseif (($h['action_needed'] ?? null) !== null && ($h['rebuilt_at'] ?? null) !== null && Carbon::parse((string) $h['rebuilt_at'])->gt(now()->subDays(7))) {
+                $problems[] = 'After the database repair on ' . $h['rebuilt_at'] . ': ' . $h['action_needed'];   // shown for a week
             }
             if ($h['last_check_at'] !== null && Carbon::parse((string) $h['last_check_at'])->lt(now()->subMinutes(max(5, (int) config('edge.self_heal.stale_check_minutes', 15))))
                 && ($h['phase'] === null || in_array($h['phase'], ['done', 'failed'], true))) {

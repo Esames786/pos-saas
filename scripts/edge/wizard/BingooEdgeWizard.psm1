@@ -1045,6 +1045,9 @@ function Invoke-WizInstall($ctx) {
     $enrolled = Invoke-WizEnrollUsers $ctx $pins
     $okCount = @($enrolled | Where-Object { $_.Ok }).Count
     Invoke-WizArtisan $ctx @('edge:local:report-status', 'enrolled', "--message=$okCount user(s) enrolled") | Out-Null
+    # 0.9.1 K6: seed the sales journal now (PINs just enrolled) instead of waiting for the first hourly backup; never fatal
+    $jr = Invoke-WizArtisan $ctx @('edge:local:journal', '--checkpoint', '--json') -TimeoutSec 300
+    if ($jr.ExitCode -eq 0) { Write-WizLog $ctx 'ok' 'sales journal seeded (checkpoint)' } else { Write-WizLog $ctx 'warn' ('sales journal checkpoint failed (the hourly backup retries): ' + ($jr.StdErr + $jr.StdOut).Trim()) }
     $shortcuts = New-WizShortcuts $ctx
     $health = Get-WizHealth $ctx
     Send-WizReports $ctx 'ready' ("setup wizard finished: $okCount user(s), health " + [string](Get-WizValue $health 'status' '?'))

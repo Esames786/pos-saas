@@ -214,6 +214,18 @@ foreach ($d in @('bootstrap\cache', 'storage\framework\cache\data', 'storage\fra
 $layout.edge_app_version = $current
 [System.IO.File]::WriteAllText((Join-Path $InstallRoot 'appliance.json'), ($layout | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
 
+# 4b+. EDGE 0.9.1 (K6) - seed the sales journal from the upgraded database now, not at the first hourly backup. Never fatal.
+$eap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'   # PS 5.1: a stderr line of a native command must not end the update here
+try {
+    $null = & $php $launcher edge:local:journal --checkpoint --json --no-interaction 2>&1
+    if ($LASTEXITCODE -eq 0) { Write-Host 'Sales journal seeded (checkpoint).' } else { Write-Warning "edge:local:journal --checkpoint exited $LASTEXITCODE - the hourly backup seeds it later" }
+} catch {
+    Write-Warning ('edge:local:journal --checkpoint failed: ' + $_.Exception.Message)
+} finally {
+    $ErrorActionPreference = $eap
+}
+
 # 4c. EDGE 0.9 - refresh the installed operator scripts from the package (a 0.8.x box keeps its old copies otherwise: the
 #     Win10 [TimeSpan]::MaxValue Register script, no wizard) and give the service account what the auto-updater needs.
 $pkgScripts = Join-Path $PackageRoot 'scripts'
