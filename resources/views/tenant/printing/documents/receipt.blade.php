@@ -159,6 +159,13 @@
 
 <hr>
 
+{{-- ORDER-DAY-NO-1: the number the counter calls out (DI-129), big, above the long receipt number — only where the
+     switch is SAVED on (never $show(): that treats a missing switch as on). Mirrors EscPosPayloadService::receipt(). --}}
+@php $dayNoText = (data_get($layout, 'show_day_no') === true) ? trim((string) data_get($salesOrder, 'day_no', '')) : ''; @endphp
+@if($dayNoText !== '')
+<div class="center bold" style="font-size:2em;line-height:1.15">Order No: {{ $dayNoText }}</div>
+@endif
+
 @if($show('show_order_no'))
 <div>Order: <span class="bold">{{ $salesOrder->sale_no ?? $salesOrder->order_no }}</span></div>
 @endif

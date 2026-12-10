@@ -39,6 +39,9 @@ class SalesOrder extends Model
 
     protected $fillable = [
         'sale_no',
+        // ORDER-DAY-NO-1: the order number of the day (DI-129) and the counting day it belongs to (OrderDayNumberService).
+        'day_no',
+        'day_no_date',
         'client_uuid',
         'client_payload_hash',
         'direct_pay_print_state',
@@ -101,6 +104,7 @@ class SalesOrder extends Model
             'web_meta'              => 'array',
             'sale_date'             => 'datetime',
             'business_date'         => 'date:Y-m-d',
+            'day_no_date'           => 'date:Y-m-d',
             'subtotal'              => 'decimal:2',
             'discount_value'        => 'decimal:4',
             'discount_amount'       => 'decimal:2',

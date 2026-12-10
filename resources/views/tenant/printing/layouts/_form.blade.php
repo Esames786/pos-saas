@@ -103,11 +103,12 @@
             'show_order_note'        => 'Order Note',
             'show_deal_as_heading'   => 'Deal name on top, its items under it',
             'show_cancel_cross'      => 'Cancel KOT: big XX CANCEL KOT XX heading (preview shows a cancel ticket)',
+            'show_day_no'            => 'Order number of the day (DI-129), big — starts from 1 every day at 6 am',
         ] as $field => $label)
         @php
             // Most toggles default ON for a brand-new layout; dividers are the exception (today's
             // tickets have none), so they default OFF until an operator turns them on.
-            $switchDefault = in_array($field, ['show_column_dividers', 'show_bill_barcode', 'show_order_note', 'show_deal_as_heading', 'show_cancel_cross'], true) ? false : true;
+            $switchDefault = in_array($field, ['show_column_dividers', 'show_bill_barcode', 'show_order_note', 'show_deal_as_heading', 'show_cancel_cross', 'show_day_no'], true) ? false : true;
         @endphp
         <div class="col-md-4 layout-option" data-layout-field="{{ $field }}">
             <div class="form-check form-switch">

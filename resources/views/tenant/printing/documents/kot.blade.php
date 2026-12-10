@@ -53,6 +53,9 @@
             $typeSize    = $layout?->order_type_font_size ?? null;
             $tableSize   = $layout?->table_font_size ?? null;
             $cancelCross = ($eventType ?? 'normal') === 'cancel' && (bool) ($layout?->show_cancel_cross ?? false);
+            // ORDER-DAY-NO-1 — mirrors EscPosPayloadService::kot(): the order number of the day (DI-129) under the type,
+            // at least double size (the TABLE line's size when that is bigger), only where the switch is on.
+            $dayNoText = (bool) ($layout?->show_day_no ?? false) ? trim((string) ($salesOrder->day_no ?? '')) : '';
         @endphp
         /* Without an @page rule the browser used its own page size and ~10mm margins, which on a
            continuous roll prints a blank band above the ticket and wastes paper below it. */
@@ -92,6 +95,9 @@
         @endif
         @if($tableSize !== null)
         .tbig    { {{ $bandCss((int) $tableSize) }} }
+        @endif
+        @if($dayNoText !== '')
+        .nbig    { {{ $bandCss(max((int) ($tableSize ?? $fontSize), 19)) }} }
         @endif
         @if($cancelCross)
         /* "at least double size": the 2x2 band (18-20 px), or the KOT font when that is already bigger. */
@@ -148,6 +154,9 @@
      jabke kisi ne maanga nahi. Switch band hone par dono khud ba khud mil jate hain. --}}
 @php $kotStars = ($layout?->show_heading_stars ?? true) !== false; @endphp
 <div class="center {{ $typeSize !== null ? 'obig' : 'big' }}">{{ $kotStars ? '** ' : '' }}{{ strtoupper(str_replace('_', ' ', $salesOrder->order_type ?? 'SALE')) }}{{ $kotStars ? ' **' : '' }}</div>
+@if($dayNoText !== '')
+<div class="center nbig">{{ $dayNoText }}</div>
+@endif
 @if(!($layout?->show_category_header === false) && !empty($kotCategory ?? null))
 @php
     // Brackets are dropped when they would no longer fit, exactly as the ESC/POS builder does —
