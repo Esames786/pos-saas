@@ -217,6 +217,11 @@ return [
         'service_control'        => env('EDGE_AUTO_UPDATE_SERVICE_CONTROL', 'tasks'),
         // An "Update now" request (status page / Cloud flag) stays valid this long; afterwards the window rule applies again.
         'update_now_ttl_minutes' => max(15, (int) env('EDGE_AUTO_UPDATE_NOW_TTL', 240)),
+        // 0.9.1: an appliance BELOW this version needs the attended (elevated) setup to take a package built from this tree -
+        // the version that last added elevated install steps (0.9.1: the SYSTEM self-heal task, the heartbeat task, MySQL service
+        // recovery, my.ini durability, Fast Startup off, a repair before the schema upgrade). Written into the package manifest
+        // (`attended_install_below`); the non-elevated auto-updater answers requires_wizard instead of applying it.
+        'attended_install_below' => '0.9.1',
     ],
 
     'backup' => [
@@ -740,6 +745,34 @@ return [
     */
     'state' => [
         'dir' => env('EDGE_STATE_DIR'),
+    ],
+    /*
+    | 0.9.1 SELF-HEAL (W3/W6, edge:local:self-heal) — after a power cut the Branch Server checks its own MySQL and rebuilds a
+    | broken database with no person (EdgeSelfHealService). Defaults are the appliance layout written by the setup wizard;
+    | a developer tree has no C:\BingooEdge\mysql\my.ini, so it only DETECTS (mysql_control auto -> none). Never secret.
+    */
+    'self_heal' => [
+        'enabled'                   => filter_var(env('EDGE_SELF_HEAL_ENABLED', true), FILTER_VALIDATE_BOOL),
+        'mysql_control'             => env('EDGE_SELF_HEAL_MYSQL_CONTROL', 'auto'),     // auto | service | process | none
+        'mysql_service'             => env('EDGE_MYSQL_SERVICE', 'BingooEdgeMySQL'),
+        'mysql_ini'                 => env('EDGE_MYSQL_INI', 'C:\\BingooEdge\\mysql\\my.ini'),
+        'writer_control'            => env('EDGE_SELF_HEAL_WRITER_CONTROL', 'auto'),    // auto | tasks | none
+        'check_tables'              => null,                                            // null = EdgeSelfHealIntegrityProbe::DEFAULT_TABLES
+        'integrity_every_hours'     => (int) env('EDGE_SELF_HEAL_INTEGRITY_HOURS', 24), // + after every mysqld (re)start
+        'integrity_timeout_seconds' => (int) env('EDGE_SELF_HEAL_INTEGRITY_TIMEOUT', 180),
+        'unreachable_grace_seconds' => (int) env('EDGE_SELF_HEAL_UNREACHABLE_GRACE', 300), // a running mysqld refusing logins this long = broken
+        'db_init_timeout_seconds'   => 1800,
+        'bootstrap_timeout_seconds' => 900,
+        'keep_broken'               => (int) env('EDGE_SELF_HEAL_KEEP_BROKEN', 2),       // moved-aside data folders / schemas kept
+        'retry_base_minutes'        => 5,
+        'retry_max_minutes'         => 360,
+        'keep_snapshot_enabled'     => filter_var(env('EDGE_KEEP_SNAPSHOT', true), FILTER_VALIDATE_BOOL),
+        'snapshot_dir'              => env('EDGE_SNAPSHOT_DIR'),                        // empty = <data_root>/snapshots
+        'keep_snapshots'            => (int) env('EDGE_KEEP_SNAPSHOTS', 2),
+        'keep_snapshot_min_minutes' => (int) env('EDGE_KEEP_SNAPSHOT_MIN_MINUTES', 30),  // config refreshes sealed at most this often
+        'secrets_file'              => env('EDGE_SELF_HEAL_SECRETS_FILE'),              // empty = <data_root>/config/selfheal.env
+        'work_dir'                  => env('EDGE_SELF_HEAL_WORK_DIR'),                  // empty = <data_root>/heal
+        'stale_check_minutes'       => 15,                                              // health: the 2-minute task has not run for this long
     ],
     /*
     | PRINT ARCHITECTURE LOCK (P4 §3). Network (LAN) printers: Online = the Cloud print path; Local Mode = the

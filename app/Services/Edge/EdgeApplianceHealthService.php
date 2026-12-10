@@ -50,6 +50,7 @@ class EdgeApplianceHealthService
         $backup = $this->backup($meta, $problems);
         $update = $this->update($problems);
         $gateway = $this->gateway($problems);
+        $integrity = $this->integrity($problems);
         $layout = EdgeApplianceLayout::describe();
 
         $status = $this->overall($meta, $authority, $problems);
@@ -70,6 +71,7 @@ class EdgeApplianceHealthService
             'backup' => $backup,
             'update' => $update,
             'gateway' => $gateway,
+            'integrity' => $integrity,
             'layout' => $layout,
             'print_architecture' => (array) config('edge.print_architecture'),
             // EDGE 0.9: the EFFECTIVE optional Automatic Offline Takeover (Cloud branch setting AND appliance kill switch; default
@@ -509,6 +511,73 @@ class EdgeApplianceHealthService
             'lan_hostname' => (string) config('edge.lan.hostname'),
             'lan_reserved_ip' => config('edge.lan.reserved_ip'),
         ];
+    }
+
+    /**
+     * 0.9.1 SELF-HEAL — the database's power-cut protection, cheaply: the self-heal's own record in state/authority.json (last
+     * check, last heal, broken data kept, its cached service facts), the my.ini durability lines and the kept broken folders.
+     * No process is started and no MySQL query is made here. Problems only for what a person should know: a heal that failed or
+     * is running, a self-heal task that stopped running, missing durability lines.
+     */
+    private function integrity(array &$problems): array
+    {
+        $out = ['self_heal' => null, 'mysql_ini' => null, 'broken_kept' => [], 'kept_snapshots' => null];
+        try {
+            $h = (new \App\Services\Edge\SelfHeal\EdgeSelfHealState(new EdgeAuthorityStateFile()))->heal();
+            $facts = is_array($h['facts'] ?? null) ? $h['facts'] : [];
+            $out['self_heal'] = [
+                'phase' => $h['phase'], 'result' => $h['result'], 'detail' => $h['detail'], 'last_result' => $h['last_result'],
+                'last_heal_at' => $h['last_heal_at'], 'attempts' => (int) $h['attempts'], 'next_retry_at' => $h['next_retry_at'],
+                'last_check_at' => $h['last_check_at'], 'last_check_result' => is_array($h['last_check']) ? ($h['last_check']['result'] ?? null) : null,
+                'last_integrity_at' => $h['last_integrity_at'], 'last_integrity' => is_array($h['last_integrity']) ? ($h['last_integrity']['verdict'] ?? null) : null,
+                'writers_stopped' => (bool) $h['writers_stopped'],
+                'mysql_recovery_configured' => $facts['recovery_configured'] ?? null,
+                'fast_startup_off' => $facts['fast_startup_off'] ?? null,
+                'facts_checked_at' => $facts['checked_at'] ?? null,
+            ];
+            foreach ((array) $h['kept'] as $k) {
+                $out['broken_kept'][] = ['kind' => $k['kind'] ?? null, 'where' => $k['path'] ?? ($k['schema'] ?? null), 'created_at' => $k['created_at'] ?? null, 'own_data_proven' => (bool) ($k['own_data_proven'] ?? false)];
+            }
+            if ($h['phase'] === 'failed') {
+                $problems[] = 'Database self-repair ' . ($h['result'] === 'unsafe' ? 'stopped to protect unsynced data' : 'failed') . ': ' . $h['detail']
+                    . ($h['next_retry_at'] ? ' (retries ' . $h['next_retry_at'] . ')' : ' - a person is needed');
+            } elseif ($h['phase'] !== null && $h['phase'] !== 'done') {
+                $problems[] = 'The local database is being repaired (' . $h['phase'] . ').';
+            }
+            if ($h['last_check_at'] !== null && Carbon::parse((string) $h['last_check_at'])->lt(now()->subMinutes(max(5, (int) config('edge.self_heal.stale_check_minutes', 15))))
+                && ($h['phase'] === null || in_array($h['phase'], ['done', 'failed'], true))) {
+                // the check writes at most every 5 minutes; 15 minutes of silence = the 2-minute task is not running
+                $problems[] = 'The database self-check task has not run since ' . $h['last_check_at'] . '.';
+            }
+        } catch (Throwable $e) {
+            $out['self_heal'] = ['error' => 'state unreadable: ' . mb_substr($e->getMessage(), 0, 120)];
+        }
+        try {
+            $ini = \App\Services\Edge\SelfHeal\EdgeSelfHealContext::iniPath();
+            if (is_file($ini) && is_readable($ini)) {
+                $a = \App\Services\Edge\SelfHeal\EdgeMySqlIni::analyse((string) file_get_contents($ini), DIRECTORY_SEPARATOR === '\\');
+                $missing = array_keys(array_filter($a['lines'], fn ($l) => ! $l['ok']));
+                $out['mysql_ini'] = ['path' => $ini, 'durable' => $a['ok'], 'binlog' => $a['binlog'], 'missing' => $missing];
+                if ($missing !== []) {
+                    $problems[] = 'MySQL is not power-cut safe (my.ini lacks ' . implode(', ', $missing) . ') - run the Bingoo Edge setup (update) once.';
+                }
+                $inst = \App\Services\Edge\SelfHeal\EdgeMySqlInstance::fromIni($ini, \App\Services\Edge\SelfHeal\EdgeSelfHealContext::serviceName());
+                foreach ($inst->brokenFolders() as $dir) {
+                    if (! in_array($dir, array_column($out['broken_kept'], 'where'), true)) {
+                        $out['broken_kept'][] = ['kind' => 'datadir', 'where' => $dir, 'created_at' => null, 'own_data_proven' => false];
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            $out['mysql_ini'] = ['error' => mb_substr($e->getMessage(), 0, 120)];
+        }
+        try {
+            $snaps = app(\App\Services\Edge\SelfHeal\EdgeKeptSnapshotStore::class)->listing();
+            $out['kept_snapshots'] = ['count' => count($snaps), 'newest_kept_at' => $snaps[0]['kept_at'] ?? null, 'newest_config_revision' => $snaps[0]['config_revision'] ?? null];
+        } catch (Throwable) {
+        }
+
+        return $out;
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────
