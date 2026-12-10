@@ -150,7 +150,7 @@ class EdgeSelfHealService
             if ($h['result'] === 'unsafe' && $h['retryable'] !== true && $this->mode !== self::MODE_FORCE) {
                 $this->touchCheck(['result' => 'unsafe']);
 
-                return $this->out('unsafe', 1, 'failed', (string) $h['detail']);
+                return $this->out('unsafe', 1, 'failed', (string) $h['detail']) + ['moved' => $this->movedAnything(), 'retryable' => false];
             }
             if (in_array($h['result'], ['failed', 'unsafe'], true) && $h['retryable'] === true) {
                 $due = $h['next_retry_at'] === null || $this->now->greaterThanOrEqualTo(CarbonImmutable::parse((string) $h['next_retry_at']))
@@ -185,7 +185,7 @@ class EdgeSelfHealService
             if ($h['result'] === 'failed' && $this->mode !== self::MODE_FORCE) {
                 $this->touchCheck(['result' => 'failed']);
 
-                return $this->out('failed', 1, 'failed', (string) $h['detail']);
+                return $this->out('failed', 1, 'failed', (string) $h['detail']) + ['moved' => $this->movedAnything(), 'retryable' => false];
             }
             // --force after a non-retryable / unsafe failure: a NEW heal from scratch (the safety rules run again)
         }
@@ -1139,7 +1139,9 @@ class EdgeSelfHealService
         ]);
         Log::error('[edge-selfheal] repair stopped', ['phase' => $h['phase'], 'result' => $result, 'retryable' => $retryable, 'moved' => $moved, 'detail' => $detail]);
 
-        return $this->out($result, 1, 'failed', $detail . ($retryAt ? ' (retry at ' . $retryAt . ')' : ''), $h['kind'], null, $h['heal_id']);
+        // moved / retryable: the setup wizard words a refusal from them ("nothing was moved" vs "kept aside", "try again")
+        return $this->out($result, 1, 'failed', $detail . ($retryAt ? ' (retry at ' . $retryAt . ')' : ''), $h['kind'], null, $h['heal_id'])
+            + ['moved' => $moved, 'retryable' => $retryable];
     }
 
     // ── kept broken artefacts ───────────────────────────────────────────────
