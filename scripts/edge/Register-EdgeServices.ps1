@@ -20,6 +20,14 @@
 # Stop/Start only stop/run the tasks (no Disable/Enable - that needs write rights the service account does not hold). Register
 # grants the SERVICE ACCOUNT read+run rights on each Bingoo task's security descriptor (never another principal, never SYSTEM),
 # so the BingooEdgeUpdater task - running as that same account - can stop / start the others around a runtime switch.
+#
+# EDGE 0.9.1 (self-heal): Register also registers the plan's ONE SYSTEM task, BingooEdgeSelfHeal (`edge:local:self-heal
+# --if-needed`, RunLevel Highest, at startup + every 2 minutes; it repairs the MySQL service and its data folder, which the
+# service account cannot), after checking its command line is exactly that, and - elevated only - applies the power-cut
+# hardening of the plan: BingooEdgeMySQL restarts itself after a crash (sc.exe failure) and Windows Fast Startup is off.
+# Start / Stop never touch the self-heal task (the auto-updater cannot, and must not). A task the plan names but this box has
+# not registered (an update that needs the attended setup) is skipped by Start with ATTENDED_INSTALL_NEEDED, never an error.
+# -Exclude also accepts one comma-separated string (powershell -File passes "a,b" as a single value).
 param(
     [Parameter(Mandatory = $true)][ValidateSet('Register', 'Start', 'Stop', 'Unregister', 'Status')][string]$Action,
     [Parameter(Mandatory = $true)][string]$PlanFile,
@@ -29,9 +37,11 @@ param(
     [int]$StopWaitSeconds = 150,
     [string[]]$Exclude = @(),
     [switch]$KeepEnabled,
-    [switch]$NoTaskControlGrant
+    [switch]$NoTaskControlGrant,
+    [switch]$NoHardening
 )
 $ErrorActionPreference = 'Stop'
+$Exclude = @($Exclude | ForEach-Object { ([string]$_) -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
 
 if (-not (Test-Path $PlanFile)) { throw "Service plan not found: $PlanFile (run edge:local:service-plan --json first)" }
 $plan = Get-Content -Path $PlanFile -Raw | ConvertFrom-Json
@@ -81,6 +91,77 @@ function Register-EdgeTask($name, $exe, $arguments, $workdir, $task) {
 $tasks = @($plan.tasks | Where-Object { $Exclude -notcontains [string]$_.name })
 $gateway = $plan.gateway
 $gatewayEnabled = (-not $NoGateway) -and $gateway -and (Test-Path ([string]$gateway.executable)) -and ($Exclude -notcontains [string]$gateway.name)
+$selfHeal = $null
+if ($plan.PSObject.Properties['self_heal'] -and $plan.self_heal -and ($Exclude -notcontains [string]$plan.self_heal.name)) { $selfHeal = $plan.self_heal }
+$hardening = $null
+if ($plan.PSObject.Properties['hardening']) { $hardening = $plan.hardening }
+
+function Test-EdgeIsAdmin {
+    return (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# EDGE 0.9.1 - the ONE SYSTEM task. Registered only when its command line is EXACTLY the plan's php + this install's artisan
+# launcher + `edge:local:self-heal --if-needed` (nothing else may ever run as SYSTEM from a plan file). No run/stop right is
+# granted to the service account on it (Grant-EdgeTaskControl is not called): the auto-updater never drives it.
+function Register-EdgeSelfHealTask($t) {
+    $name = [string]$t.name
+    $expected = '"' + $launcher + '" edge:local:self-heal --if-needed'
+    if ($name -notmatch '^BingooEdge[A-Za-z0-9]+$') { throw "Refusing to register the self-heal task: unexpected name [$name]." }
+    if ([string]$t.executable -ne $php) { throw "Refusing to register [$name]: its executable is not the plan's PHP." }
+    if ([string]$t.arguments -ne $expected) { throw "Refusing to register [$name] as SYSTEM: its command line is not exactly $expected" }
+    if ([string]$t.arguments -match '(?i)(secret|password|recovery_key|Bearer )') { throw "Refusing to register [$name]: its command line looks like it carries a secret." }
+    $action = New-ScheduledTaskAction -Execute $php -Argument $expected -WorkingDirectory ([string]$t.working_directory)
+    $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
+        -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
+        -ExecutionTimeLimit (New-TimeSpan -Minutes ([int]$t.execution_limit_minutes)) -MultipleInstances IgnoreNew
+    if ($CurrentUser) {
+        # a LAB box without elevation: the task runs as the interactive user and can only DETECT (no service control)
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
+        Write-Warning "[$name] registered under the current user (-CurrentUser): it detects a broken database but cannot repair it."
+    } else {
+        $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    }
+    Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+    Register-ScheduledTask -TaskName $name -Action $action -Trigger (New-EdgeTrigger $t) -Settings $settings -Principal $principal | Out-Null
+    Write-Host ("  registered {0,-28} {1} {2}  (SYSTEM, highest, every {3} min)" -f $name, (Split-Path $php -Leaf), $expected, [int]$t.repeat_minutes)
+}
+
+# EDGE 0.9.1 (W6) - power-cut hardening; elevated only, never fatal (the services are registered either way).
+function Set-EdgeHardening($h) {
+    if ($NoHardening -or $CurrentUser -or -not $h) { return }
+    if (-not (Test-EdgeIsAdmin)) { Write-Warning 'ATTENDED_INSTALL_NEEDED: not elevated - MySQL auto-restart and Fast Startup were not changed.'; return }
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $svc = [string]$h.mysql_service.name
+        if ($svc -notmatch '^BingooEdge[A-Za-z0-9_]*$') {
+            Write-Warning "Hardening skipped: [$svc] is not a Bingoo Edge service name."
+        } elseif (Get-Service -Name $svc -ErrorAction SilentlyContinue) {
+            $null = & sc.exe failure $svc 'reset=' ([string][int]$h.mysql_service.failure_reset_seconds) 'actions=' ([string]$h.mysql_service.failure_actions) 2>&1
+            if ($LASTEXITCODE -ne 0) { Write-Warning "sc.exe failure $svc exited $LASTEXITCODE" }
+            $null = & sc.exe failureflag $svc ([string][int]$h.mysql_service.failure_flag) 2>&1
+            Write-Host "  $svc restarts itself after a crash (5 s / 10 s / 30 s; count reset daily)"
+        } else {
+            Write-Host "  MySQL service $svc not on this box (external MySQL): restart policy left to its owner"
+        }
+        if ($h.fast_startup_off) {
+            Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name 'HiberbootEnabled' -Value 0 -Type DWord
+            Write-Host '  Windows Fast Startup off (a shutdown is a real shutdown: services start clean after a power cut)'
+        }
+    } catch {
+        Write-Warning ('Hardening step failed: ' + $_.Exception.Message)
+    } finally {
+        $ErrorActionPreference = $eap
+    }
+}
+
+# Start: a task the plan names but this box never registered (a package that needs the attended setup) is skipped, not fatal.
+function Test-EdgeTaskRegistered([string]$name) {
+    if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { return $true }
+    Write-Warning "ATTENDED_INSTALL_NEEDED: task [$name] is not registered on this Branch Server - run the Bingoo Edge setup (update mode) once as administrator."
+    return $false
+}
 
 # EDGE 0.9 - let the service account (and only it) read + run/stop the Bingoo tasks, so the auto-updater (same account) can
 # restart them after a verified runtime switch. GRGX on the task's own DACL; the task principal is never changed.
@@ -109,12 +190,21 @@ switch ($Action) {
         } else {
             Write-Warning 'TLS gateway task not registered (no gateway binary or -NoGateway). The LAN listener is missing until it is.'
         }
+        if ($selfHeal) {
+            if ($CurrentUser -or (Test-EdgeIsAdmin)) { Register-EdgeSelfHealTask $selfHeal }
+            else { Write-Warning "ATTENDED_INSTALL_NEEDED: the self-heal task [$($selfHeal.name)] runs as SYSTEM and needs an elevated setup - not registered." ; $selfHeal = $null }
+        }
+        Set-EdgeHardening $hardening
         foreach ($t in $tasks) { Start-ScheduledTask -TaskName $t.name }
         if ($gatewayEnabled) { Start-ScheduledTask -TaskName $gateway.name }
+        if ($selfHeal) { Start-ScheduledTask -TaskName $selfHeal.name -ErrorAction SilentlyContinue }
         Write-Host 'Services registered and started.'
     }
     'Start' {
-        foreach ($t in $tasks) { if (-not $KeepEnabled) { Enable-ScheduledTask -TaskName $t.name -ErrorAction SilentlyContinue | Out-Null }; Start-ScheduledTask -TaskName $t.name }
+        foreach ($t in $tasks) {
+            if (-not (Test-EdgeTaskRegistered ([string]$t.name))) { continue }
+            if (-not $KeepEnabled) { Enable-ScheduledTask -TaskName $t.name -ErrorAction SilentlyContinue | Out-Null }; Start-ScheduledTask -TaskName $t.name
+        }
         if ($gatewayEnabled) { if (-not $KeepEnabled) { Enable-ScheduledTask -TaskName $gateway.name -ErrorAction SilentlyContinue | Out-Null }; Start-ScheduledTask -TaskName $gateway.name }
         Write-Host 'Services started.'
     }
@@ -176,11 +266,16 @@ switch ($Action) {
             Stop-ScheduledTask -TaskName $gateway.name -ErrorAction SilentlyContinue
             Unregister-ScheduledTask -TaskName $gateway.name -Confirm:$false -ErrorAction SilentlyContinue
         }
+        if ($selfHeal) {
+            Stop-ScheduledTask -TaskName $selfHeal.name -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $selfHeal.name -Confirm:$false -ErrorAction SilentlyContinue
+        }
         Write-Host 'Service tasks removed (local database, outbox, backups and configuration untouched).'
     }
     'Status' {
         $names = @($tasks | ForEach-Object { $_.name })
         if ($gateway) { $names += $gateway.name }
+        if ($selfHeal) { $names += $selfHeal.name }
         foreach ($n in $names) {
             $st = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
             if ($st) {

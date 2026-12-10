@@ -15,7 +15,8 @@ use RuntimeException;
  *
  *   - branch_server ONLY — a Cloud host supervises nothing here (fail closed);
  *   - every task runs an EDGE-ALLOWLISTED artisan command — a Cloud command can never be scheduled;
- *   - least privilege — a restricted service account, NON-elevated, NEVER SYSTEM;
+ *   - least privilege — a restricted service account, NON-elevated, NEVER SYSTEM (0.9.1: the one exception is the self-heal
+ *     task, selfHeal(), described separately: fixed command line, SYSTEM because it repairs the MySQL service and its folder);
  *   - one logical instance — the print worker via its singleton heartbeat row, the sync sender via the
  *     outbox SKIP-LOCKED lease, backup via its single-writer file lock, the authority worker via its DB
  *     singleton, each web backend via its own loopback listen port (so a duplicate task run is safe);
@@ -36,12 +37,22 @@ class EdgeSupervisionPlan
     public const SINGLETON_AUTHORITY_WORKER = 'authority_worker_heartbeat'; // Q authority worker (DB singleton + liveness heartbeat)
     public const SINGLETON_LISTEN_PORT = 'listen_port';         // P4 web backend / gateway: the OS grants a port to one process only
     public const SINGLETON_AUTO_UPDATE_LOCK = 'auto_update_lock'; // EDGE 0.9: the signed auto-updater (file lock in the work dir)
+    public const SINGLETON_HEARTBEAT_LOOP = 'heartbeat_loop_lock'; // 0.9.1 W1: the heartbeat loop (K3 state file, works with the DB down)
+    public const SINGLETON_SELF_HEAL_LOCK = 'self_heal_lock';      // 0.9.1 W3: one heal at a time (<state dir>/selfheal.lock)
 
     public const GATEWAY_TASK = 'BingooEdgeGateway';
     public const WEB_TASK_PREFIX = 'BingooEdgeWeb';
     public const UPDATER_TASK = 'BingooEdgeUpdater';
+    public const HEARTBEAT_TASK = 'BingooEdgeHeartbeat';
+    public const SELF_HEAL_TASK = 'BingooEdgeSelfHeal';
+    public const MYSQL_SERVICE = 'BingooEdgeMySQL';
+
+    /** sc.exe failure actions for the Edge MySQL service: restart after 5 s, 10 s, 30 s; the count resets after a day. */
+    public const MYSQL_FAILURE_RESET_SECONDS = 86400;
+    public const MYSQL_FAILURE_ACTIONS = 'restart/5000/restart/10000/restart/30000';
 
     private const SERVICE_ACCOUNT = 'NT AUTHORITY\\LOCAL SERVICE';
+    private const SYSTEM_ACCOUNT = 'NT AUTHORITY\\SYSTEM';
 
     /**
      * @return array<int,array<string,mixed>> the supervised artisan tasks (deterministic order).
@@ -74,6 +85,12 @@ class EdgeSupervisionPlan
         // with liveness heartbeat), cooperative stop, secrets from config only.
         $tasks[] = $this->task('BingooEdgeAuthorityWorker', 'edge:local:authority-worker', $phpPath, $artisan, $appRoot, [
             'trigger' => 'at_startup', 'kind' => 'continuous', 'singleton' => self::SINGLETON_AUTHORITY_WORKER,
+        ]);
+        // 0.9.1 W1 — the HEARTBEAT LOOP on its own clock, from <state dir>/authority.json: keeps telling the Cloud the truth
+        // ("healing", "local_active", ...) with the local database down. It never waits for MySQL (startup_db_retry false) and keeps
+        // running through a self-heal and an update (Update-EdgeAppliance / EdgeWriterTaskControl exclude it from their stops).
+        $tasks[] = $this->task(self::HEARTBEAT_TASK, 'edge:local:heartbeat-loop', $phpPath, $artisan, $appRoot, [
+            'trigger' => 'at_startup', 'kind' => 'continuous', 'singleton' => self::SINGLETON_HEARTBEAT_LOOP, 'startup_db_retry' => false,
         ]);
         $tasks[] = $this->task('BingooEdgeBackup', 'edge:local:backup', $phpPath, $artisan, $appRoot, [
             'trigger' => 'at_startup', 'kind' => 'periodic', 'repeat_minutes' => 60, 'singleton' => self::SINGLETON_BACKUP_LOCK,
@@ -130,6 +147,68 @@ class EdgeSupervisionPlan
             'redirect_listen' => '0.0.0.0:' . (int) config('edge.gateway.http_port', 80),
             'stop' => 'signal',            // nginx -s quit (graceful: finishes in-flight requests)
             'stop_arguments' => '-p "' . $prefix . '" -c "' . $prefix . DIRECTORY_SEPARATOR . 'nginx.conf" -s quit',
+        ];
+    }
+
+    /**
+     * 0.9.1 W3 — the SELF-HEAL task: `edge:local:self-heal --if-needed` at boot and every 2 minutes. The ONE task that runs as
+     * SYSTEM (RunLevel Highest): a repair stops/starts the BingooEdgeMySQL service, renames its data folder and re-initialises
+     * it, which the least-privilege service account cannot do. It is described separately (like the gateway) so the worker
+     * invariant of tasks() - LOCAL SERVICE, non-elevated, never SYSTEM - stays provable. It does not wait for MySQL (a broken
+     * MySQL is what it is for), runs independently of every other task, and its command line carries no secret.
+     */
+    public function selfHeal(string $phpPath, string $appRoot): array
+    {
+        if (! EdgeRuntime::isBranchServer()) {
+            throw new RuntimeException('SUPERVISION_NOT_BRANCH_SERVER: only a Branch Server supervises Edge workers.');
+        }
+        if (! EdgeConsoleBoundary::isAllowed('edge:local:self-heal')) {
+            throw new RuntimeException('SUPERVISION_COMMAND_DENIED: edge:local:self-heal is not Edge-allowlisted.');
+        }
+        $appRoot = rtrim($appRoot, "/\\");
+        $artisan = $appRoot . DIRECTORY_SEPARATOR . 'artisan';
+
+        return [
+            'name' => self::SELF_HEAL_TASK,
+            'kind_of_process' => 'artisan',
+            'artisan_command' => 'edge:local:self-heal',
+            'executable' => $phpPath,
+            'arguments' => '"' . $artisan . '" edge:local:self-heal --if-needed',
+            'working_directory' => $appRoot,
+            'principal' => self::SYSTEM_ACCOUNT,
+            'run_level' => 'highest',
+            'logon_type' => 'service_account',
+            'trigger' => 'at_startup',
+            'kind' => 'periodic',
+            'repeat_minutes' => 2,
+            // a repair (pull + schema) may take long; a healthy check takes seconds. IgnoreNew: never two at once.
+            'execution_limit_minutes' => 180,
+            'restart_count' => 3,
+            'restart_interval_minutes' => 1,
+            'start_when_available' => true,
+            'singleton' => self::SINGLETON_SELF_HEAL_LOCK,
+            'listen' => null,
+            'startup_db_retry' => false,
+            'stop' => 'task',
+        ];
+    }
+
+    /**
+     * 0.9.1 W6 — power-cut hardening the ATTENDED (elevated) installer applies; data only, rendered by Register-EdgeServices.ps1.
+     * The auto-updater (LOCAL SERVICE) can apply none of it and never tries.
+     */
+    public function hardening(): array
+    {
+        return [
+            'mysql_service' => [
+                'name' => (string) config('edge.self_heal.mysql_service', self::MYSQL_SERVICE),
+                'failure_reset_seconds' => self::MYSQL_FAILURE_RESET_SECONDS,
+                'failure_actions' => self::MYSQL_FAILURE_ACTIONS,
+                'failure_flag' => 1,   // also restart after a non-crash stop with an error exit
+            ],
+            // Windows "Fast Startup" hibernates the kernel instead of shutting down: services do not get a clean restart.
+            'fast_startup_off' => true,
+            'requires_elevation' => true,
         ];
     }
 
@@ -234,7 +313,7 @@ NGINX;
             'start_when_available' => true,
             'singleton' => $policy['singleton'],
             'listen' => $policy['listen'] ?? null,
-            'startup_db_retry' => true,     // bounded wait for MariaDB before giving up (task restarts)
+            'startup_db_retry' => $policy['startup_db_retry'] ?? true,     // bounded wait for MariaDB before giving up (task restarts)
             // 0.8.3 (F-1): the bounded, CLASSIFIED wait the worker performs itself (EdgeLocalDbReadiness); an installer that
             // wants an explicit pre-step can run `edge:local:wait-db --timeout=<this>` with the same budget.
             'startup_db_wait_seconds' => (int) config('edge.workers.db_startup_wait_seconds', 180),

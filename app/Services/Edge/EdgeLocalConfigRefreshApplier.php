@@ -225,6 +225,8 @@ class EdgeLocalConfigRefreshApplier
             } catch (\Throwable $e) {
                 Log::warning('[edge-auto-takeover] could not record the Cloud setting after a config refresh', ['error' => $e->getMessage()]);
             }
+            // 0.9.1 SELF-HEAL — keep the newest applied configuration (encrypted, throttled) for an offline database rebuild.
+            app(\App\Services\Edge\SelfHeal\EdgeKeptSnapshotStore::class)->keep(['manifest' => $manifest, 'sections' => $sections], 'config_refresh');
         }
 
         return $result;

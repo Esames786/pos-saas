@@ -593,6 +593,10 @@ function Install-WizMySql($ctx) {
             'max_allowed_packet=256M',
             'innodb_buffer_pool_size=256M',
             "log-error=$(($base -replace '\\', '/'))/mysql-error.log",
+            '# Bingoo Edge 0.9.1 durability (self-heal W6) - keep these lines',
+            'innodb_flush_log_at_trx_commit=1',
+            'innodb_doublewrite=ON',
+            'innodb_flush_method=unbuffered',
             '[client]',
             "port=$($ctx.Db.Port)"
         ) -join "`r`n"
@@ -610,6 +614,8 @@ function Install-WizMySql($ctx) {
                 "CREATE USER IF NOT EXISTS '$dbUser'@'127.0.0.1' IDENTIFIED BY '$(& $q $edgePw)';",
                 "CREATE USER IF NOT EXISTS '$dbUser'@'localhost' IDENTIFIED BY '$(& $q $edgePw)';",
                 "GRANT ALL PRIVILEGES ON ``$dbName``.* TO '$dbUser'@'127.0.0.1', '$dbUser'@'localhost';",
+                # 0.9.1 self-heal: lets the lighter repair move a damaged Edge schema aside into <db>_broken_<time> (no root needed)
+                "GRANT ALL PRIVILEGES ON ``$($dbName.Replace('_', '\_'))\_broken\_%``.* TO '$dbUser'@'127.0.0.1', '$dbUser'@'localhost';",
                 'FLUSH PRIVILEGES;'
             ) -join "`n"
             $edgePw = $null; $rp = $null
@@ -919,7 +925,8 @@ function Test-WizHealthAfter($before, $after, [string]$expectedVersion) {
     if ([string]$after.status -eq 'NOT_BOUND') { $reasons += 'NOT_BOUND' }
     $old = @()
     if ($before -and -not $before.PSObject.Properties['error']) { $old = @($before.problems) }
-    foreach ($p in @($after.problems)) { if ($p -and $old -notcontains $p -and $p -notmatch '(?i)printer|print job') { $reasons += "new problem: $p" } }
+    # 0.9.1: "self-check task has not run since" right after an update is the new SYSTEM task not having ticked yet - not a regression
+    foreach ($p in @($after.problems)) { if ($p -and $old -notcontains $p -and $p -notmatch '(?i)printer|print job|self-check task') { $reasons += "new problem: $p" } }
     return @{ Ok = ($reasons.Count -eq 0); Reasons = $reasons }
 }
 
@@ -1038,6 +1045,9 @@ function Invoke-WizInstall($ctx) {
     $enrolled = Invoke-WizEnrollUsers $ctx $pins
     $okCount = @($enrolled | Where-Object { $_.Ok }).Count
     Invoke-WizArtisan $ctx @('edge:local:report-status', 'enrolled', "--message=$okCount user(s) enrolled") | Out-Null
+    # 0.9.1 K6: seed the sales journal now (PINs just enrolled) instead of waiting for the first hourly backup; never fatal
+    $jr = Invoke-WizArtisan $ctx @('edge:local:journal', '--checkpoint', '--json') -TimeoutSec 300
+    if ($jr.ExitCode -eq 0) { Write-WizLog $ctx 'ok' 'sales journal seeded (checkpoint)' } else { Write-WizLog $ctx 'warn' ('sales journal checkpoint failed (the hourly backup retries): ' + ($jr.StdErr + $jr.StdOut).Trim()) }
     $shortcuts = New-WizShortcuts $ctx
     $health = Get-WizHealth $ctx
     Send-WizReports $ctx 'ready' ("setup wizard finished: $okCount user(s), health " + [string](Get-WizValue $health 'status' '?'))
@@ -1081,6 +1091,28 @@ function Find-WizBranchCaFile($ctx) {
     foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
     return $null
 }
+# EDGE 0.9.1 (self-heal, W6) - with the NEW package's code, before the update reads the old health or changes anything:
+#  1. the durability lines go into my.ini (innodb_flush_log_at_trx_commit=1, doublewrite ON, ...; sizes kept), MySQL restarts
+#     once if they changed;
+#  2. `edge:local:self-heal --force-check`: a full CHECK TABLE; a broken database is rebuilt now (Cloud pull, kept snapshot,
+#     own-data restore), during the attended install, so the schema upgrade never runs on damaged tables. It also seeds the
+#     state file (state\authority.json) the heartbeat loop needs. Exit 0 = healthy or healed; anything else stops the update.
+function Invoke-WizSelfHealPrepare($ctx) {
+    $d = Invoke-WizArtisan $ctx @('edge:local:self-heal', '--ensure-durability', '--json') -Package -TimeoutSec 600
+    $dj = ConvertFrom-WizJsonOutput $d.StdOut
+    if ($d.ExitCode -ne 0) { throw ('WIZARD_MYSQL_DURABILITY: ' + ($d.StdErr + $d.StdOut).Trim()) }
+    if ($dj -and $dj.changed) { Write-WizLog $ctx 'ok' ('MySQL made power-cut safe (' + (@($dj.missing_before) -join ', ') + $(if ($dj.restarted) { '; MySQL restarted' } else { '' }) + ')') }
+    else { Write-WizLog $ctx 'info' ('MySQL durability: ' + $(if ($dj) { [string]$dj.result } else { 'no report' })) }
+    Write-WizLog $ctx 'step' 'checking the local database (a broken one is repaired now)'
+    $h = Invoke-WizArtisan $ctx @('edge:local:self-heal', '--force-check', '--json') -Package -TimeoutSec 5400
+    $hj = ConvertFrom-WizJsonOutput $h.StdOut
+    $result = if ($hj) { [string]$hj.result } else { 'no report' }
+    $detail = if ($hj) { [string]$hj.detail } else { ($h.StdErr + $h.StdOut).Trim() }
+    if ($h.ExitCode -ne 0) { throw "WIZARD_DB_SELF_HEAL: the local database is broken and was not repaired ($result): $detail" }
+    Write-WizLog $ctx 'ok' ("local database: $result" + $(if ($detail) { " - $detail" } else { '' }))
+    return $hj
+}
+
 function Invoke-WizUpdate($ctx) {
     $manifest = Get-WizPackageManifest $ctx
     $to = [string]$manifest.edge_app_version
@@ -1090,6 +1122,8 @@ function Invoke-WizUpdate($ctx) {
     Write-WizLog $ctx 'step' "update mode: installed $previous -> package $to"
     [void](Invoke-WizPrereqs $ctx)
     [void](Resolve-WizUpdatePublicKey $ctx)
+    if (Test-WizIsAdmin) { [void](Invoke-WizSelfHealPrepare $ctx) }
+    else { Write-WizLog $ctx 'warn' 'not elevated: the database self-check and the MySQL durability step were skipped' }
     $before = Get-WizHealth $ctx
     if ($before.PSObject.Properties['error']) { throw ('WIZARD_UPDATE_HEALTH: cannot read the current health: ' + $before.error) }
     $auth = [string](Get-WizValue $before 'authority.state' '')
@@ -1134,7 +1168,7 @@ function Invoke-WizUpdate($ctx) {
     if (-not (Test-Path $updScript)) { $updScript = Join-Path $ctx.PackageRoot 'scripts\Update-EdgeAppliance.ps1' }
     $ua = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $updScript,
         '-InstallRoot', $ctx.InstallRoot, '-PackageRoot', $ctx.PackageRoot, '-UpdateFile', $upd, '-ExpectedPlanHash', $planHash,
-        '-ServiceAccount', (Get-WizValue $ctx.Answers 'services.service_account' 'NT AUTHORITY\LOCAL SERVICE'))
+        '-ServiceAccount', (Get-WizValue $ctx.Answers 'services.service_account' 'NT AUTHORITY\LOCAL SERVICE'), '-SkipSelfHeal')
     $services = Get-WizValue $ctx.Answers 'services.register' $true
     if ($services) { $ua += '-ReRegisterServices' } else { $ua += '-NoServices' }
     Invoke-WizArtisan $ctx @('edge:local:report-status', 'updating', "--report-version=$previous", "--message=setup wizard: $previous -> $to") -Package | Out-Null

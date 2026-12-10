@@ -178,6 +178,9 @@ class EdgeLocalBootstrapImporter
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('[edge-auto-takeover] could not record the Cloud setting after bootstrap', ['error' => $e->getMessage()]);
         }
+        // 0.9.1 SELF-HEAL — seal this verified package (encrypted, recovery key) so a database rebuilt with no internet gets its
+        // configuration back. After the commit; never fails the import.
+        app(\App\Services\Edge\SelfHeal\EdgeKeptSnapshotStore::class)->keep(['manifest' => $manifest, 'sections' => $sections], 'bootstrap');
 
         return $imported;
     }

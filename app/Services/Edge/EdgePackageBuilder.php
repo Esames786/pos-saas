@@ -247,6 +247,8 @@ class EdgePackageBuilder
                 'built_at' => now()->toIso8601String(),
                 'min_php' => (string) config('edge.min_php'),
                 'min_db' => (string) config('edge.min_db'),
+                // 0.9.1: an appliance below this version needs the attended setup (elevated steps); the auto-updater refuses to apply
+                'attended_install_below' => (string) config('edge.auto_update.attended_install_below', ''),
                 'components' => $components,
                 'boundary_audit' => $audit,
                 'layout_checks' => $layout['checks'],
