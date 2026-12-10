@@ -99,6 +99,7 @@ class EdgePackageBuilder
         'app/scripts/edge/Backup-EdgeAppliance.ps1',
         'app/scripts/edge/Restore-EdgeAppliance.ps1',
         'app/scripts/edge/Get-EdgeHealth.ps1',
+        'app/scripts/edge/selfheal/Invoke-EdgeSelfHealHelper.ps1',   // 0.9.1: the SYSTEM self-heal helper (Register installs it)
         'app/scripts/edge/appliance/edge-launcher.php',
         'app/scripts/edge/appliance/appliance.env.template',
         'app/scripts/edge/appliance/mime.types',
