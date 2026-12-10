@@ -150,6 +150,31 @@ class EdgeAlertWatchMySqlTest extends MySqlTenantTestCase
         Mail::assertSent(EdgeBranchServerAlertMail::class, 2);
     }
 
+    public function test_a_lease_released_after_the_last_beat_is_quiet_and_the_next_beat_resumes_watching(): void
+    {
+        // The 10 Dec situation: the Branch Server went silent, a person released the lease (Online POS selling again) and
+        // disabled its worker. The shop keeps trading with a shift open: the silence is known, so no email.
+        $this->openShift();
+        $this->lease();
+        $this->minute(5);
+        $this->updateLease(['released_at' => now(), 'holder' => 'cloud']);
+        $this->minute(3);
+        $this->watch();
+        $this->minute(60);
+        $this->watch();
+        Mail::assertNothingSent();
+        $this->assertNull($this->alertState()['alert_state']);
+
+        // The repaired Branch Server beats again (a beat clears the release), then goes silent with the shop open: alert.
+        $this->beatNow();
+        $this->updateLease(['released_at' => null]);
+        $this->watch();
+        $this->minute(3);
+        $this->watch();
+        Mail::assertSent(EdgeBranchServerAlertMail::class, fn ($m) => $m->kind === 'silent');
+        Mail::assertSent(EdgeBranchServerAlertMail::class, 1);
+    }
+
     public function test_the_nightly_switch_off_is_quiet_but_a_refused_sale_during_the_silence_alerts(): void
     {
         $this->lease();

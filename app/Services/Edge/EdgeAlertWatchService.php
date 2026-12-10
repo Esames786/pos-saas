@@ -111,6 +111,12 @@ class EdgeAlertWatchService
         }
 
         if ($silent) {
+            // A person RELEASED the lease after the last beat (`edge:authority:release`, holder back to the Cloud, Online POS
+            // open): the silence is known and acknowledged, like a Detach. The next heartbeat undoes a release, and watching
+            // resumes with it.
+            if ($lease->released_at !== null && Carbon::parse($lease->released_at)->greaterThanOrEqualTo($lastBeat)) {
+                return 'silent_released';
+            }
             $refused = $lease->fenced_at !== null && Carbon::parse($lease->fenced_at)->greaterThan($lastBeat);
             $shiftOpen = $conn->table('shifts')->where('branch_id', (int) $branch->id)->where('status', 'open')->exists();
             if (! $refused && ! $shiftOpen) {
