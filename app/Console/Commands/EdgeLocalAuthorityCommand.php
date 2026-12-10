@@ -44,7 +44,15 @@ class EdgeLocalAuthorityCommand extends Command
         try {
             switch ($action) {
                 case 'heartbeat':
-                    $r = $authority->heartbeat();
+                    // 0.9.1 K1: a manual beat carries the health block too (the Cloud status line needs it on every beat).
+                    $health = null;
+                    try {
+                        $meta = app(\App\Services\Edge\EdgeBranchContext::class)->current();
+                        $health = \App\Services\Edge\EdgeLocalDbHealthProbe::toHeartbeatBlock(
+                            app(\App\Services\Edge\EdgeLocalDbHealthProbe::class)->assess($meta ? $authority->stateFile()->readFor($meta) : null, true));
+                    } catch (\Throwable) {
+                    }
+                    $r = $authority->heartbeat($health, \App\Services\Edge\EdgeAuthorityStateFile::WRITER_WORKER);
                     app(EdgeConnectionStateMachine::class)->evaluate();
                     $this->line(json_encode($r));
 

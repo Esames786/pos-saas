@@ -45,18 +45,26 @@ class EdgeLocalDbReadiness
     /** Hard bound for ONE connect attempt (PDO::ATTR_TIMEOUT); MySQL on loopback answers in milliseconds when it is up. */
     public const CONNECT_TIMEOUT_SECONDS = 5;
 
-    /** @var null|callable(): array test seam replacing the real probe */
+    /**
+     * 0.9.1 SELF-HEAL (W1/K1) — the heartbeat loop's probe: it runs every 20 s beside a beat that must never wait for the
+     * database, so its connect bound is shorter (loopback MySQL that is up answers in milliseconds).
+     */
+    public const QUICK_CONNECT_TIMEOUT_SECONDS = 2;
+
+    /** @var null|callable(int): array test seam replacing the real probe (receives the connect bound in seconds) */
     private static $fakeProbe = null;
 
     /**
-     * One classified probe. Never throws.
+     * One classified probe. Never throws. $connectTimeoutSeconds bounds the connect (default CONNECT_TIMEOUT_SECONDS; the
+     * heartbeat loop passes QUICK_CONNECT_TIMEOUT_SECONDS).
      *
      * @return array{ready: bool, status: string, retryable: bool, host: ?string, port: ?int, database: ?string, latency_ms: int, detail: ?string, errno: ?int}
      */
-    public function probe(): array
+    public function probe(?int $connectTimeoutSeconds = null): array
     {
+        $timeout = max(1, $connectTimeoutSeconds ?? self::CONNECT_TIMEOUT_SECONDS);
         if (self::$fakeProbe !== null) {
-            return (self::$fakeProbe)();
+            return (self::$fakeProbe)($timeout);
         }
         $cfg = (array) config('database.connections.' . EdgeLocalDatabase::CONNECTION, []);
         $host = isset($cfg['host']) ? (string) $cfg['host'] : null;
@@ -77,7 +85,7 @@ class EdgeLocalDbReadiness
                 "mysql:host={$host};port={$port};dbname={$database}",
                 (string) ($cfg['username'] ?? ''),
                 (string) ($cfg['password'] ?? ''),
-                [PDO::ATTR_TIMEOUT => self::CONNECT_TIMEOUT_SECONDS, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+                [PDO::ATTR_TIMEOUT => $timeout, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
             );
             $pdo->query('SELECT 1')->fetchColumn();
             $ms = (int) round((microtime(true) - $t0) * 1000);
@@ -90,9 +98,9 @@ class EdgeLocalDbReadiness
             return ['ready' => true, 'status' => self::READY, 'retryable' => false, 'latency_ms' => $ms, 'detail' => 'SELECT 1 answered'] + $base;
         } catch (PDOException $e) {
             $ms = (int) round((microtime(true) - $t0) * 1000);
-            [$status, $retryable, $errno] = self::classify($e, $ms);
+            [$status, $retryable, $errno] = self::classify($e, $ms, $timeout);
 
-            return ['status' => $status, 'retryable' => $retryable, 'latency_ms' => $ms, 'detail' => self::sanitizedDetail($status, $errno, $host, $port, $database), 'errno' => $errno] + $base;
+            return ['status' => $status, 'retryable' => $retryable, 'latency_ms' => $ms, 'detail' => self::sanitizedDetail($status, $errno, $host, $port, $database, $timeout), 'errno' => $errno] + $base;
         } catch (Throwable $e) {
             return ['latency_ms' => (int) round((microtime(true) - $t0) * 1000), 'detail' => 'probe error (' . class_basename($e) . ')'] + $base;
         }
@@ -135,7 +143,7 @@ class EdgeLocalDbReadiness
     }
 
     /** @return array{0: string, 1: bool, 2: ?int} status, retryable, driver errno */
-    public static function classify(PDOException $e, int $elapsedMs): array
+    public static function classify(PDOException $e, int $elapsedMs, int $timeoutSeconds = self::CONNECT_TIMEOUT_SECONDS): array
     {
         $errno = isset($e->errorInfo[1]) ? (int) $e->errorInfo[1] : (is_int($e->getCode()) ? (int) $e->getCode() : null);
         $msg = strtolower($e->getMessage());
@@ -150,13 +158,13 @@ class EdgeLocalDbReadiness
         }
         if ($errno === 2002 || str_contains($msg, 'actively refused') || str_contains($msg, 'connection refused') || str_contains($msg, 'no connection could be made')) {
             // 2002 also covers "timed out" on some builds: separate by the wording or the elapsed time.
-            if (str_contains($msg, 'timed out') || str_contains($msg, 'did not properly respond') || $elapsedMs >= self::CONNECT_TIMEOUT_SECONDS * 1000 - 200) {
+            if (str_contains($msg, 'timed out') || str_contains($msg, 'did not properly respond') || $elapsedMs >= $timeoutSeconds * 1000 - 200) {
                 return [self::TIMEOUT, true, $errno ?: 2002];
             }
 
             return [self::REFUSED, true, $errno ?: 2002];
         }
-        if (str_contains($msg, 'timed out') || str_contains($msg, 'did not properly respond') || $errno === 2003 && $elapsedMs >= self::CONNECT_TIMEOUT_SECONDS * 1000 - 200) {
+        if (str_contains($msg, 'timed out') || str_contains($msg, 'did not properly respond') || $errno === 2003 && $elapsedMs >= $timeoutSeconds * 1000 - 200) {
             return [self::TIMEOUT, true, $errno];
         }
         if ($errno === 2003 || $errno === 2006 || $errno === 2013) {
@@ -166,11 +174,11 @@ class EdgeLocalDbReadiness
         return [self::ERROR, true, $errno];
     }
 
-    private static function sanitizedDetail(string $status, ?int $errno, string $host, int $port, string $database): string
+    private static function sanitizedDetail(string $status, ?int $errno, string $host, int $port, string $database, int $timeoutSeconds = self::CONNECT_TIMEOUT_SECONDS): string
     {
         return match ($status) {
             self::REFUSED => "nothing listens on {$host}:{$port} (connect refused" . ($errno ? ", errno {$errno}" : '') . ') - MySQL still starting or its service is down',
-            self::TIMEOUT => "connect to {$host}:{$port} timed out after " . self::CONNECT_TIMEOUT_SECONDS . 's',
+            self::TIMEOUT => "connect to {$host}:{$port} timed out after " . $timeoutSeconds . 's',
             self::AUTH_FAILED => "MySQL at {$host}:{$port} rejected the Edge credentials (errno {$errno}) - check EDGE_DB_USERNAME / EDGE_DB_PASSWORD",
             self::UNKNOWN_DATABASE => "database [{$database}] does not exist on {$host}:{$port} (errno {$errno})",
             default => 'database error' . ($errno ? " (errno {$errno})" : ''),

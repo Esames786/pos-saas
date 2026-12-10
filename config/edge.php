@@ -68,6 +68,15 @@ return [
         // Effective only when the Cloud branch setting is ALSO on (AutoTakeoverEvaluator). Default false in every 0.9 package:
         // enabling it at a real site needs the owner's GO twice (Cloud setting + this env).
         'auto_takeover_allowed'   => filter_var(env('EDGE_AUTO_TAKEOVER_ALLOWED', false), FILTER_VALIDATE_BOOL),
+        // 0.9.1 SELF-HEAL (W1/K8, docs/plans/edge-branch-server-self-heal-2026-12-10.md). The heartbeat loop beats on its own clock
+        // (interval_seconds) with these short HTTP bounds (never above the sync transport's); the authority worker's pulls get a
+        // per-tick wall-clock budget (the rest resumes next tick) and a shorter connect bound; a Switch to Offline is COOPERATIVE
+        // (one direct local_active beat, instant) while the last acknowledged beat is younger than cooperative_ack_max_age_seconds.
+        'heartbeat_connect_timeout'       => (int) env('EDGE_AUTHORITY_HEARTBEAT_CONNECT_TIMEOUT', 5),
+        'heartbeat_timeout'               => (int) env('EDGE_AUTHORITY_HEARTBEAT_TIMEOUT', 10),
+        'tick_budget_seconds'             => (int) env('EDGE_AUTHORITY_TICK_BUDGET', 60),
+        'pull_connect_timeout'            => (int) env('EDGE_AUTHORITY_PULL_CONNECT_TIMEOUT', 5),
+        'cooperative_ack_max_age_seconds' => (int) env('EDGE_AUTHORITY_COOPERATIVE_ACK_MAX_AGE', 60),
     ],
 
     /*
@@ -373,6 +382,8 @@ return [
         // KHATRI OWNER CONTROL (21 Nov 2026): Switch to Offline / Return to Online on the health page (EdgeLocalAuthorityControlController).
         'edge.local.pos.authority.switch-offline',
         'edge.local.pos.authority.return-online',
+        // 0.9.1 K8: the Switch to Offline live status the health page polls (non-secret JSON).
+        'edge.local.pos.authority.switch-status',
         // EDGE 0.9 (21 Nov 2026): status-page "Update now" (stream B) and the counter self-enrolment endpoint (stream B / D).
         'edge.local.pos.updates.update-now',
         'edge.local.enroll',

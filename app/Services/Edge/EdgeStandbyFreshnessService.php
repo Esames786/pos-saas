@@ -40,51 +40,72 @@ class EdgeStandbyFreshnessService
      *                               ('authority-worker') or the handback orchestrator's inline tick ('handback-orchestrator');
      *                               O1 (21 Oct 2026) showed the two can run the same tick concurrently and the audit row
      *                               could not tell them apart.
+     * @param  float|null  $deadline  0.9.1 per-tick budget (microtime): once passed, the remaining areas are skipped
+     *                                ('skipped:budget') and run on the next tick. The first area always runs.
+     * @param  callable|null  $between  called between areas (the worker's fallback heartbeat when no heartbeat loop runs)
      */
-    public function tick(string $performedBy = 'authority-worker'): array
+    public function tick(string $performedBy = 'authority-worker', ?float $deadline = null, ?callable $between = null): array
     {
         $meta = $this->context->current();
         if (! $meta || (string) $meta->authority_state !== EdgeAuthorityService::STANDBY) {
             return ['config' => 'skipped:not-standby', 'stock' => 'skipped:not-standby']; // the writer never refreshes itself from the Cloud
         }
-        $config = 'current';
-        $seenRevision = $meta->standby_config_revision_seen !== null ? (int) $meta->standby_config_revision_seen : null;
-        $applied = (int) ($meta->last_applied_config_revision ?? 0);
-        if ($seenRevision !== null && $seenRevision > $applied) {
-            try {
-                $this->refreshConfig();
-                $config = "refreshed:{$applied}->{$seenRevision}";
-            } catch (Throwable $e) {
-                $config = 'error:' . mb_substr($e->getMessage(), 0, 160);
+
+        // 0.9.1: a Cloud that does not answer must fail a pull in seconds, not tie up the tick — the per-pull CONNECT timeout is
+        // bounded for the duration of this tick (edge.authority.pull_connect_timeout, default 5 s; never above the sync value).
+        // The total timeouts stay as they are (a full package legitimately takes time) and the clients are not touched.
+        $previousConnect = config('edge.sync.connect_timeout');
+        $pullConnect = max(1, (int) config('edge.authority.pull_connect_timeout', 5));
+        config(['edge.sync.connect_timeout' => min((int) ($previousConnect ?? 10), $pullConnect)]);
+
+        try {
+            $areas = [
+                'config' => function () use ($meta): string {
+                    $seenRevision = $meta->standby_config_revision_seen !== null ? (int) $meta->standby_config_revision_seen : null;
+                    $applied = (int) ($meta->last_applied_config_revision ?? 0);
+                    if ($seenRevision !== null && $seenRevision > $applied) {
+                        $this->refreshConfig();
+
+                        return "refreshed:{$applied}->{$seenRevision}";
+                    }
+
+                    return 'current';
+                },
+                'stock' => fn (): string => $this->refreshStockIfBehind($performedBy),
+                'returnable' => fn (): string => $this->refreshReturnableIfBehind(),
+                'supplier_finance' => fn (): string => $this->refreshSupplierFinanceIfBehind(),
+                'purchase_return' => fn (): string => $this->refreshPurchaseReturnIfBehind(),
+            ];
+
+            $out = [];
+            $first = true;
+            foreach ($areas as $area => $refresh) {
+                if (! $first) {
+                    if ($between !== null) {
+                        try {
+                            $between();
+                        } catch (Throwable) {
+                            // the hook never breaks the pull sequence
+                        }
+                    }
+                    if ($deadline !== null && microtime(true) >= $deadline) {
+                        $out[$area] = 'skipped:budget';
+
+                        continue;
+                    }
+                }
+                $first = false;
+                try {
+                    $out[$area] = $refresh();
+                } catch (Throwable $e) {
+                    $out[$area] = 'error:' . mb_substr($e->getMessage(), 0, 160);
+                }
             }
-        }
-        $stock = 'current';
-        try {
-            $stock = $this->refreshStockIfBehind($performedBy);
-        } catch (Throwable $e) {
-            $stock = 'error:' . mb_substr($e->getMessage(), 0, 160);
-        }
-        $returnable = 'current';
-        try {
-            $returnable = $this->refreshReturnableIfBehind();
-        } catch (Throwable $e) {
-            $returnable = 'error:' . mb_substr($e->getMessage(), 0, 160);
-        }
-        $supplierFinance = 'current';
-        try {
-            $supplierFinance = $this->refreshSupplierFinanceIfBehind();
-        } catch (Throwable $e) {
-            $supplierFinance = 'error:' . mb_substr($e->getMessage(), 0, 160);
-        }
 
-        $purchaseReturn = 'current';
-        try {
-            $purchaseReturn = $this->refreshPurchaseReturnIfBehind();
-        } catch (Throwable $e) {
-            $purchaseReturn = 'error:' . mb_substr($e->getMessage(), 0, 160);
+            return $out;
+        } finally {
+            config(['edge.sync.connect_timeout' => $previousConnect]);
         }
-
-        return ['config' => $config, 'stock' => $stock, 'returnable' => $returnable, 'supplier_finance' => $supplierFinance, 'purchase_return' => $purchaseReturn];
     }
 
     /** F3 — pull the purchase-return projection when the Cloud advertised a watermark we do not hold. */

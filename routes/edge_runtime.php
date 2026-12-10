@@ -136,6 +136,8 @@ Route::prefix('edge/local')->name('edge.local.')->group(function () {
         // permission + confirm field + CSRF + lock + audit in EdgeLocalAuthorityControlController. No Artisan over HTTP.
         Route::post('/authority/switch-offline', [\App\Http\Controllers\Edge\EdgeLocalAuthorityControlController::class, 'switchOffline'])->middleware('throttle:6,1')->name('authority.switch-offline');
         Route::post('/authority/return-online', [\App\Http\Controllers\Edge\EdgeLocalAuthorityControlController::class, 'returnOnline'])->middleware('throttle:6,1')->name('authority.return-online');
+        // 0.9.1 K8: the small non-secret JSON the status page polls while a Switch to Offline completes (works with the DB down).
+        Route::get('/authority/switch-status', [\App\Http\Controllers\Edge\EdgeLocalAuthorityControlController::class, 'switchStatus'])->name('authority.switch-status');
         // EDGE 0.9 (stream B): "Update now" on the status page — records the request only; the updater task applies it under its gates.
         Route::post('/updates/update-now', [\App\Http\Controllers\Edge\EdgeLocalAutoUpdateController::class, 'updateNow'])->middleware('throttle:6,1')->name('updates.update-now');
 

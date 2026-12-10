@@ -404,6 +404,18 @@ class EdgePosRuntimeFactory
             $troubled = in_array($connection, [EdgeConnectionStateMachine::CONNECTION_UNSTABLE, EdgeConnectionStateMachine::CONNECTION_LOST, EdgeConnectionStateMachine::PREPARING_LOCAL], true);
             $block = ['state' => 'standby', 'label' => $troubled ? $connectionLabel : 'STANDBY', 'sub_label' => $troubled ? null : 'CLOUD AUTHORITY',
                 'can_mutate' => false, 'tone' => $troubled ? 'danger' : 'warn'];
+            // 0.9.1 K2: the Owner DETACHED this Branch Server on the Cloud — the till points the cashier to the Online POS.
+            $detached = null;
+            if ($leaseMode) {
+                try {
+                    $detached = $this->authority->detachment();
+                } catch (Throwable) {
+                }
+            }
+            if ($detached !== null) {
+                $block = ['state' => 'standby', 'label' => 'USE THE ONLINE POS', 'sub_label' => 'DETACHED BY OWNER', 'can_mutate' => false, 'tone' => 'danger',
+                    'message' => EdgeAuthorityService::detachedMessage($detached)];
+            }
         }
 
         if ($attention > 0 && $block['tone'] === 'ok') {

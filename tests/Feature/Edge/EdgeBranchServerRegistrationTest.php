@@ -153,6 +153,8 @@ class EdgeBranchServerRegistrationTest extends TestCase
             // KHATRI OWNER CONTROL (21 Nov 2026, deliberately approved): Switch to Offline / Return to Online on the health page.
             'edge/local/pos/authority/switch-offline',
             'edge/local/pos/authority/return-online',
+            // 0.9.1 K8 (deliberately approved): the Switch to Offline live status JSON polled by the health page.
+            'edge/local/pos/authority/switch-status',
             // EDGE 0.9 (deliberately approved): Update now + counter self-enrolment.
             'edge/local/pos/updates/update-now',
             'edge/local/enroll',
