@@ -99,6 +99,12 @@ return [
         // N is a superset of any Online list of 50 after the operator's order-type / data-scope narrowing.
         'recent_orders_mirror_limit' => (int) env('EDGE_RECENT_ORDERS_MIRROR_LIMIT', 200),
         'offline_refund_methods' => ['cash'],
+        // EDGE 0.9.1 (K4) — returnable/refresh?since: a delta carries only the population sales that changed since the
+        // appliance's cursor. A cursor whose last FULL package is older than this many hours gets a full package instead (a
+        // periodic safety net for edits that never touched a fingerprinted column); unchanged rows are still never rewritten.
+        'delta_full_refresh_hours' => (int) env('EDGE_RETURNS_DELTA_FULL_REFRESH_HOURS', 6),
+        // Above this many population sales the Cloud issues no cursor (the appliance then pulls full packages, as 0.9.0 did).
+        'delta_max_population' => (int) env('EDGE_RETURNS_DELTA_MAX_POPULATION', 20000),
     ],
 
     /*
