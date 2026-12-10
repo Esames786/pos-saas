@@ -21,12 +21,18 @@
 # grants the SERVICE ACCOUNT read+run rights on each Bingoo task's security descriptor (never another principal, never SYSTEM),
 # so the BingooEdgeUpdater task - running as that same account - can stop / start the others around a runtime switch.
 #
-# EDGE 0.9.1 (self-heal): Register also registers the plan's ONE SYSTEM task, BingooEdgeSelfHeal (`edge:local:self-heal
-# --if-needed`, RunLevel Highest, at startup + every 2 minutes; it repairs the MySQL service and its data folder, which the
-# service account cannot), after checking its command line is exactly that, and - elevated only - applies the power-cut
-# hardening of the plan: BingooEdgeMySQL restarts itself after a crash (sc.exe failure) and Windows Fast Startup is off.
-# Start / Stop never touch the self-heal task (the auto-updater cannot, and must not). A task the plan names but this box has
-# not registered (an update that needs the attended setup) is skipped by Start with ATTENDED_INSTALL_NEEDED, never an error.
+# EDGE 0.9.1 (self-heal, privilege split): the 2-minute self-heal BingooEdgeSelfHeal (`edge:local:self-heal --if-needed`) is an
+# ordinary task of the plan (service account, non-elevated). The ONE SYSTEM task is the self-heal HELPER, BingooEdgeSelfHealHelper:
+# System32 Windows PowerShell running ONE pure-ASCII script, <InstallRoot>\selfheal\Invoke-EdgeSelfHealHelper.ps1, which Register
+# (elevated only, -InstallRoot required) copies from this package next to a helper.json it writes itself from appliance.json (the
+# data root) and the plan's task names - never a path from the service-account-writable plan file - and locks down (SYSTEM +
+# Administrators full, everyone else read, inheritance removed). The helper performs only allowlisted MySQL / data-folder / writer-
+# task actions the self-heal asks for through <data root>\state\helper. Register also gives the service account its self-heal
+# folders (state, heal, journal, snapshots; the state folder and its helper request folder cannot be renamed by it) and - elevated -
+# applies the power-cut hardening: BingooEdgeMySQL restarts itself after a crash (sc.exe failure), Windows Fast Startup is off, and
+# the MySQL program / data folders become SYSTEM + Administrators only (users read the program folder; nobody else the data).
+# Start / Stop never touch the helper (the auto-updater cannot, and must not). A task the plan names but this box has not
+# registered (an update that needs the attended setup) is skipped by Start with ATTENDED_INSTALL_NEEDED, never an error.
 # -Exclude also accepts one comma-separated string (powershell -File passes "a,b" as a single value).
 param(
     [Parameter(Mandatory = $true)][ValidateSet('Register', 'Start', 'Stop', 'Unregister', 'Status')][string]$Action,
@@ -38,7 +44,8 @@ param(
     [string[]]$Exclude = @(),
     [switch]$KeepEnabled,
     [switch]$NoTaskControlGrant,
-    [switch]$NoHardening
+    [switch]$NoHardening,
+    [string]$InstallRoot = ''
 )
 $ErrorActionPreference = 'Stop'
 $Exclude = @($Exclude | ForEach-Object { ([string]$_) -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
@@ -59,10 +66,13 @@ function New-EdgePrincipal {
     return New-ScheduledTaskPrincipal -UserId $ServiceAccount -LogonType ServiceAccount -RunLevel Limited
 }
 
-function New-EdgeSettings {
+function New-EdgeSettings($task) {
+    # a periodic job with its own limit (the self-heal: 180 min) must not block its next runs forever (IgnoreNew)
+    $limit = New-TimeSpan -Days 3650
+    if ($task -and $task.PSObject.Properties['execution_limit_minutes'] -and [int]$task.execution_limit_minutes -gt 0) { $limit = New-TimeSpan -Minutes ([int]$task.execution_limit_minutes) }
     return New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
         -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
-        -ExecutionTimeLimit (New-TimeSpan -Days 3650) -MultipleInstances IgnoreNew
+        -ExecutionTimeLimit $limit -MultipleInstances IgnoreNew
 }
 
 function New-EdgeTrigger($task) {
@@ -83,7 +93,7 @@ function Register-EdgeTask($name, $exe, $arguments, $workdir, $task) {
     }
     $action = New-ScheduledTaskAction -Execute $exe -Argument $arguments -WorkingDirectory $workdir
     Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
-    Register-ScheduledTask -TaskName $name -Action $action -Trigger (New-EdgeTrigger $task) -Settings (New-EdgeSettings) -Principal (New-EdgePrincipal) | Out-Null
+    Register-ScheduledTask -TaskName $name -Action $action -Trigger (New-EdgeTrigger $task) -Settings (New-EdgeSettings $task) -Principal (New-EdgePrincipal) | Out-Null
     Grant-EdgeTaskControl $name
     Write-Host ("  registered {0,-28} {1} {2}" -f $name, (Split-Path $exe -Leaf), $arguments)
 }
@@ -91,8 +101,8 @@ function Register-EdgeTask($name, $exe, $arguments, $workdir, $task) {
 $tasks = @($plan.tasks | Where-Object { $Exclude -notcontains [string]$_.name })
 $gateway = $plan.gateway
 $gatewayEnabled = (-not $NoGateway) -and $gateway -and (Test-Path ([string]$gateway.executable)) -and ($Exclude -notcontains [string]$gateway.name)
-$selfHeal = $null
-if ($plan.PSObject.Properties['self_heal'] -and $plan.self_heal -and ($Exclude -notcontains [string]$plan.self_heal.name)) { $selfHeal = $plan.self_heal }
+$helper = $null
+if ($plan.PSObject.Properties['self_heal_helper'] -and $plan.self_heal_helper -and ($Exclude -notcontains [string]$plan.self_heal_helper.name)) { $helper = $plan.self_heal_helper }
 $hardening = $null
 if ($plan.PSObject.Properties['hardening']) { $hardening = $plan.hardening }
 
@@ -100,31 +110,146 @@ function Test-EdgeIsAdmin {
     return (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-# EDGE 0.9.1 - the ONE SYSTEM task. Registered only when its command line is EXACTLY the plan's php + this install's artisan
-# launcher + `edge:local:self-heal --if-needed` (nothing else may ever run as SYSTEM from a plan file). No run/stop right is
-# granted to the service account on it (Grant-EdgeTaskControl is not called): the auto-updater never drives it.
-function Register-EdgeSelfHealTask($t) {
-    $name = [string]$t.name
-    $expected = '"' + $launcher + '" edge:local:self-heal --if-needed'
-    if ($name -notmatch '^BingooEdge[A-Za-z0-9]+$') { throw "Refusing to register the self-heal task: unexpected name [$name]." }
-    if ([string]$t.executable -ne $php) { throw "Refusing to register [$name]: its executable is not the plan's PHP." }
-    if ([string]$t.arguments -ne $expected) { throw "Refusing to register [$name] as SYSTEM: its command line is not exactly $expected" }
-    if ([string]$t.arguments -match '(?i)(secret|password|recovery_key|Bearer )') { throw "Refusing to register [$name]: its command line looks like it carries a secret." }
-    $action = New-ScheduledTaskAction -Execute $php -Argument $expected -WorkingDirectory ([string]$t.working_directory)
-    $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
-        -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
-        -ExecutionTimeLimit (New-TimeSpan -Minutes ([int]$t.execution_limit_minutes)) -MultipleInstances IgnoreNew
-    if ($CurrentUser) {
-        # a LAB box without elevation: the task runs as the interactive user and can only DETECT (no service control)
-        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-        Write-Warning "[$name] registered under the current user (-CurrentUser): it detects a broken database but cannot repair it."
-    } else {
-        $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$SidSystem = '*S-1-5-18'
+$SidAdmins = '*S-1-5-32-544'
+$SidUsers = '*S-1-5-32-545'
+function Get-EdgeServiceSid {
+    return (New-Object System.Security.Principal.NTAccount($ServiceAccount)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+}
+
+function Invoke-EdgeIcacls {
+    $out = & (Join-Path $env:SystemRoot 'System32\icacls.exe') @args 2>&1
+    if ($LASTEXITCODE -ne 0) { throw ('icacls ' + ($args -join ' ') + ' failed: ' + (($out | Out-String).Trim())) }
+}
+
+# A folder the service account must not be able to swap for a link: if it already is one (planted while the account owned the
+# folder), remove the LINK only and create the real folder.
+function New-EdgeRealFolder([string]$path) {
+    if (Test-Path -LiteralPath $path) {
+        $it = Get-Item -LiteralPath $path -Force
+        if ([int]($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            Write-Warning "$path was a link (reparse point) - replaced by a real folder"
+            [System.IO.Directory]::Delete($path, $false)
+        }
     }
+    if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path -Force | Out-Null }
+}
+
+# EDGE 0.9.1 - the self-heal's folders under the data root, for the service account (the self-heal runs as it):
+#   heal, journal, snapshots: modify (like logs / backups);
+#   state: files inside are the account's to add / change / delete, but the FOLDER itself (and state\helper, where the SYSTEM
+#   helper reads requests) cannot be renamed, deleted or re-ACLed by it - so no link can ever be slipped under the helper.
+function Set-EdgeSelfHealDataFolders([string]$dataRoot) {
+    $sid = '*' + (Get-EdgeServiceSid)
+    foreach ($d in @('heal', 'journal', 'snapshots')) {
+        $p = Join-Path $dataRoot $d
+        New-EdgeRealFolder $p
+        Invoke-EdgeIcacls $p /grant "$($sid):(OI)(CI)M"
+    }
+    $state = Join-Path $dataRoot 'state'
+    $ipc = Join-Path $state 'helper'
+    New-EdgeRealFolder $state
+    Invoke-EdgeIcacls $state /setowner $SidAdmins
+    Invoke-EdgeIcacls $state /inheritance:r /grant:r "$($SidSystem):(OI)(CI)F" "$($SidAdmins):(OI)(CI)F" "$($sid):(RX,WD,AD)"
+    Invoke-EdgeIcacls $state /grant "$($sid):(OI)(CI)(IO)M"
+    New-EdgeRealFolder $ipc
+    Invoke-EdgeIcacls $ipc /setowner $SidAdmins
+    Invoke-EdgeIcacls $ipc /inheritance:r /grant:r "$($SidSystem):(OI)(CI)F" "$($SidAdmins):(OI)(CI)F" "$($sid):(RX,WD,AD)"
+    Invoke-EdgeIcacls $ipc /grant "$($sid):(OI)(CI)(IO)M"
+    Write-Host "  self-heal folders ready under $dataRoot (state, state\helper, heal, journal, snapshots)"
+}
+
+# EDGE 0.9.1 - install the ONE SYSTEM task: the self-heal helper. Elevated only. Everything it trusts is written HERE, from
+# trusted sources: the script from this (admin-only) package folder, the data root from <InstallRoot>\appliance.json, the
+# writer task names checked against this plan. The plan file is service-account-writable, so nothing else is taken from it.
+function Install-EdgeSelfHealHelper($h) {
+    if (-not $InstallRoot) { Write-Warning 'ATTENDED_INSTALL_NEEDED: -InstallRoot was not given - the self-heal helper was not installed.'; return $false }
+    $root = $InstallRoot.TrimEnd('\')
+    $layoutFile = Join-Path $root 'appliance.json'
+    if (-not (Test-Path -LiteralPath $layoutFile)) { throw "Refusing to install the self-heal helper: $layoutFile not found." }
+    $layout = Get-Content -LiteralPath $layoutFile -Raw | ConvertFrom-Json
+    $dataRoot = ([string]$layout.data_root).TrimEnd('\')
+    $dir = Join-Path $root 'selfheal'
+    $name = [string]$h.name
+    if ($name -cne 'BingooEdgeSelfHealHelper') { throw "Refusing to install the self-heal helper: unexpected task name [$name]." }
+    if ([string]$h.install_dir -ne $dir) { throw "Refusing to install the self-heal helper: the plan's folder [$($h.install_dir)] is not $dir." }
+    $c = $h.config
+    if (([string]$c.data_root).TrimEnd('\') -ne $dataRoot) { throw "Refusing to install the self-heal helper: the plan's data root is not appliance.json's ($dataRoot)." }
+    $svc = [string]$c.mysql_service
+    if ($svc -cnotmatch '^BingooEdge[A-Za-z0-9_]{0,40}$') { throw "Refusing to install the self-heal helper: [$svc] is not a Bingoo Edge service name." }
+    $planNames = @($plan.tasks | ForEach-Object { [string]$_.name })
+    $writers = @()
+    foreach ($w in @($c.writer_tasks)) {
+        $w = [string]$w
+        if ($w -cnotmatch '^BingooEdge[A-Za-z0-9]{1,40}$' -or $w -match '^BingooEdge(SelfHeal|SelfHealHelper|Heartbeat|Gateway|Web[0-9]+)$' -or $planNames -notcontains $w) {
+            throw "Refusing to install the self-heal helper: [$w] is not a writer task of this plan."
+        }
+        $writers += $w
+    }
+    $keep = [Math]::Max(1, [Math]::Min(10, [int]$c.keep_broken))
+    $src = Join-Path $PSScriptRoot 'selfheal\Invoke-EdgeSelfHealHelper.ps1'
+    if (-not (Test-Path -LiteralPath $src)) { throw "The package has no self-heal helper script: $src" }
+
+    Set-EdgeSelfHealDataFolders $dataRoot
+    Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    New-EdgeRealFolder $dir
+    # lock the folder down FIRST, then put the script + configuration in (they inherit: SYSTEM + Administrators full, users read)
+    Invoke-EdgeIcacls $dir /setowner $SidAdmins
+    Invoke-EdgeIcacls $dir /inheritance:r /grant:r "$($SidSystem):(OI)(CI)F" "$($SidAdmins):(OI)(CI)F" "$($SidUsers):(OI)(CI)RX"
+    Copy-Item -LiteralPath $src -Destination (Join-Path $dir 'Invoke-EdgeSelfHealHelper.ps1') -Force
+    $cfg = [ordered]@{
+        v = 1; data_root = $dataRoot; ipc_dir = "$dataRoot\state\helper"; mysql_service = $svc
+        appliance_env = "$dataRoot\config\appliance.env"; selfheal_env = "$dataRoot\config\selfheal.env"
+        writer_tasks = $writers; keep_broken = $keep; poll_ms = 1500
+    }
+    [System.IO.File]::WriteAllText((Join-Path $dir 'helper.json'), ($cfg | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+    Invoke-EdgeIcacls (Join-Path $dir '*') /reset /T /C /Q
+    Invoke-EdgeIcacls $dir /setowner $SidAdmins /T /C /Q
+
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $dir 'Invoke-EdgeSelfHealHelper.ps1') + '"'
+    $action = New-ScheduledTaskAction -Execute $ps -Argument $arguments -WorkingDirectory $dir
+    $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+        -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
+        -ExecutionTimeLimit (New-TimeSpan -Days 3650) -MultipleInstances IgnoreNew
+    $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
-    Register-ScheduledTask -TaskName $name -Action $action -Trigger (New-EdgeTrigger $t) -Settings $settings -Principal $principal | Out-Null
-    Write-Host ("  registered {0,-28} {1} {2}  (SYSTEM, highest, every {3} min)" -f $name, (Split-Path $php -Leaf), $expected, [int]$t.repeat_minutes)
+    Register-ScheduledTask -TaskName $name -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -Principal $principal | Out-Null
+    # no run/stop right for the service account on this task (Grant-EdgeTaskControl is not called): nothing but the setup drives it
+    Write-Host ("  registered {0,-28} powershell.exe {1}  (SYSTEM, at startup, continuous)" -f $name, $arguments)
+    return $true
+}
+
+# EDGE 0.9.1 (W6) - the MySQL folders of BingooEdgeMySQL (paths from the SERVICE MANAGER, not from the plan): the folder holding
+# the program, my.ini, the error log and the data becomes SYSTEM + Administrators full, users read (the self-heal reads my.ini and
+# the error log); the data folder and moved-aside copies SYSTEM + Administrators only. Only when program and data share one
+# folder of their own (C:\BingooEdge); never a drive root or a system folder.
+function Set-EdgeMySqlFolderAcl([string]$svc) {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\' + $svc)
+    if (-not $key) { return }
+    $img = [string]$key.GetValue('ImagePath', '')
+    $key.Close()
+    $exe = ''; $ini = ''
+    if ($img -match '^\s*"([^"]+)"') { $exe = $Matches[1] } elseif ($img -match '^\s*(\S+)') { $exe = $Matches[1] }
+    if ($img -match '--defaults-file="([^"]+)"') { $ini = $Matches[1] } elseif ($img -match '--defaults-file=(\S+)') { $ini = $Matches[1] }
+    if ((Split-Path -Leaf $exe) -ne 'mysqld.exe' -or -not $ini -or -not (Test-Path -LiteralPath $ini)) { Write-Warning "MySQL folders: $svc does not run mysqld.exe with a my.ini - ACLs left as they are"; return }
+    $basedir = Split-Path -Parent (Split-Path -Parent ($exe -replace '/', '\'))
+    $datadir = ''
+    foreach ($line in [System.IO.File]::ReadAllLines(($ini -replace '/', '\'))) { if ($line -match '^\s*datadir\s*=\s*"?([^"#]+?)"?\s*$') { $datadir = ($Matches[1] -replace '/', '\').TrimEnd('\'); break } }
+    $base = Split-Path -Parent $basedir
+    if (-not $datadir -or (Split-Path -Parent $datadir) -ne $base -or $base.Length -le 3 -or $base -match '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\)|ProgramData|Users)(\\|$)') {
+        Write-Warning "MySQL folders: program and data are not in one folder of their own ($basedir, $datadir) - ACLs left as they are"
+        return
+    }
+    $sid = '*' + (Get-EdgeServiceSid)
+    Invoke-EdgeIcacls $base /setowner $SidAdmins
+    Invoke-EdgeIcacls $base /inheritance:r /grant:r "$($SidSystem):(OI)(CI)F" "$($SidAdmins):(OI)(CI)F" "$($SidUsers):(OI)(CI)RX" "$($sid):(OI)(CI)RX"
+    Invoke-EdgeIcacls (Join-Path $base '*') /reset /T /C /Q
+    $leaf = Split-Path -Leaf $datadir
+    foreach ($d in @(Get-ChildItem -LiteralPath $base -Directory -Force | Where-Object { $_.Name -eq $leaf -or $_.Name -like ($leaf + '-broken-*') })) {
+        Invoke-EdgeIcacls $d.FullName /inheritance:r /grant:r "$($SidSystem):(OI)(CI)F" "$($SidAdmins):(OI)(CI)F"
+    }
+    Write-Host "  MySQL folders locked down: $base (SYSTEM + Administrators; users read), data SYSTEM + Administrators only"
 }
 
 # EDGE 0.9.1 (W6) - power-cut hardening; elevated only, never fatal (the services are registered either way).
@@ -142,6 +267,7 @@ function Set-EdgeHardening($h) {
             if ($LASTEXITCODE -ne 0) { Write-Warning "sc.exe failure $svc exited $LASTEXITCODE" }
             $null = & sc.exe failureflag $svc ([string][int]$h.mysql_service.failure_flag) 2>&1
             Write-Host "  $svc restarts itself after a crash (5 s / 10 s / 30 s; count reset daily)"
+            Set-EdgeMySqlFolderAcl $svc
         } else {
             Write-Host "  MySQL service $svc not on this box (external MySQL): restart policy left to its owner"
         }
@@ -190,14 +316,16 @@ switch ($Action) {
         } else {
             Write-Warning 'TLS gateway task not registered (no gateway binary or -NoGateway). The LAN listener is missing until it is.'
         }
-        if ($selfHeal) {
-            if ($CurrentUser -or (Test-EdgeIsAdmin)) { Register-EdgeSelfHealTask $selfHeal }
-            else { Write-Warning "ATTENDED_INSTALL_NEEDED: the self-heal task [$($selfHeal.name)] runs as SYSTEM and needs an elevated setup - not registered." ; $selfHeal = $null }
+        $helperInstalled = $false
+        if ($helper) {
+            if ($CurrentUser) { Write-Warning "[$($helper.name)] not installed under -CurrentUser (LAB box): the self-heal detects a broken database but cannot repair it." }
+            elseif (-not (Test-EdgeIsAdmin)) { Write-Warning "ATTENDED_INSTALL_NEEDED: the self-heal helper [$($helper.name)] runs as SYSTEM and needs an elevated setup - not installed." }
+            else { $helperInstalled = Install-EdgeSelfHealHelper $helper }
         }
         Set-EdgeHardening $hardening
+        if ($helperInstalled) { Start-ScheduledTask -TaskName $helper.name -ErrorAction SilentlyContinue }   # before the self-heal's first check
         foreach ($t in $tasks) { Start-ScheduledTask -TaskName $t.name }
         if ($gatewayEnabled) { Start-ScheduledTask -TaskName $gateway.name }
-        if ($selfHeal) { Start-ScheduledTask -TaskName $selfHeal.name -ErrorAction SilentlyContinue }
         Write-Host 'Services registered and started.'
     }
     'Start' {
@@ -266,16 +394,16 @@ switch ($Action) {
             Stop-ScheduledTask -TaskName $gateway.name -ErrorAction SilentlyContinue
             Unregister-ScheduledTask -TaskName $gateway.name -Confirm:$false -ErrorAction SilentlyContinue
         }
-        if ($selfHeal) {
-            Stop-ScheduledTask -TaskName $selfHeal.name -ErrorAction SilentlyContinue
-            Unregister-ScheduledTask -TaskName $selfHeal.name -Confirm:$false -ErrorAction SilentlyContinue
+        if ($helper) {
+            Stop-ScheduledTask -TaskName $helper.name -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $helper.name -Confirm:$false -ErrorAction SilentlyContinue
         }
         Write-Host 'Service tasks removed (local database, outbox, backups and configuration untouched).'
     }
     'Status' {
         $names = @($tasks | ForEach-Object { $_.name })
         if ($gateway) { $names += $gateway.name }
-        if ($selfHeal) { $names += $selfHeal.name }
+        if ($helper) { $names += $helper.name }
         foreach ($n in $names) {
             $st = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
             if ($st) {

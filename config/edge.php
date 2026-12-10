@@ -783,10 +783,15 @@ return [
     */
     'self_heal' => [
         'enabled'                   => filter_var(env('EDGE_SELF_HEAL_ENABLED', true), FILTER_VALIDATE_BOOL),
-        'mysql_control'             => env('EDGE_SELF_HEAL_MYSQL_CONTROL', 'auto'),     // auto | service | process | none
+        // auto = elevated (the attended setup) -> service (direct), not elevated (the LOCAL SERVICE 2-minute task) -> helper
+        // (every privileged step is a request to the SYSTEM helper task, BingooEdgeSelfHealHelper), developer tree -> none
+        'mysql_control'             => env('EDGE_SELF_HEAL_MYSQL_CONTROL', 'auto'),     // auto | service | helper | process | none
         'mysql_service'             => env('EDGE_MYSQL_SERVICE', 'BingooEdgeMySQL'),
         'mysql_ini'                 => env('EDGE_MYSQL_INI', 'C:\\BingooEdge\\mysql\\my.ini'),
-        'writer_control'            => env('EDGE_SELF_HEAL_WRITER_CONTROL', 'auto'),    // auto | tasks | none
+        'writer_control'            => env('EDGE_SELF_HEAL_WRITER_CONTROL', 'auto'),    // auto | tasks | helper | none
+        'helper_ipc_dir'            => env('EDGE_SELF_HEAL_HELPER_IPC_DIR'),            // empty = <state dir>\helper
+        'helper_pickup_seconds'     => (int) env('EDGE_SELF_HEAL_HELPER_PICKUP', 20),   // not picked up this long = helper not running
+        'helper_stale_minutes'      => 5,                                               // health: helper heartbeat older than this
         'check_tables'              => null,                                            // null = EdgeSelfHealIntegrityProbe::DEFAULT_TABLES
         'integrity_every_hours'     => (int) env('EDGE_SELF_HEAL_INTEGRITY_HOURS', 24), // + after every mysqld (re)start
         'integrity_timeout_seconds' => (int) env('EDGE_SELF_HEAL_INTEGRITY_TIMEOUT', 180),

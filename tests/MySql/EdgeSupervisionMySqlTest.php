@@ -72,25 +72,42 @@ class EdgeSupervisionMySqlTest extends MySqlTenantTestCase
             $this->assertSame($this->php, $t['executable']);
             $this->assertSame('at_startup', $t['trigger']);
             $this->assertSame(999, $t['restart_count']);
-            // 0.9.1 W1: the heartbeat loop beats from the state file with the database down, so it alone never waits for MySQL
-            $this->assertSame($t['name'] !== EdgeSupervisionPlan::HEARTBEAT_TASK, $t['startup_db_retry'], $t['name']);
+            // 0.9.1 W1: the heartbeat loop beats from the state file with the database down; W3: the self-heal exists for exactly
+            // that case - these two never wait for MySQL
+            $this->assertSame(! in_array($t['name'], [EdgeSupervisionPlan::HEARTBEAT_TASK, EdgeSupervisionPlan::SELF_HEAL_TASK], true), $t['startup_db_retry'], $t['name']);
             $this->assertSame('cooperative', $t['stop']);
         }
     }
 
-    /** 0.9.1 W3: the one elevated task is the self-heal, kept OUT of the LOCAL SERVICE writer plan (never stopped by an update). */
-    public function test_the_self_heal_task_is_the_only_elevated_task_and_runs_every_two_minutes_from_startup(): void
+    /**
+     * 0.9.1 W3 (privilege split): the 2-minute self-heal is an ordinary LOCAL SERVICE task (PHP never runs as SYSTEM); the ONE
+     * SYSTEM task is the PowerShell self-heal helper, which runs no PHP and nothing from a service-account-writable folder.
+     */
+    public function test_the_self_heal_runs_as_local_service_and_the_only_system_task_is_the_powershell_helper(): void
     {
-        $this->assertNotContains(EdgeSupervisionPlan::SELF_HEAL_TASK, array_column($this->plan(), 'name'));
+        $byName = collect($this->plan())->keyBy('name');
         $this->assertCount(1, array_filter($this->plan(), fn ($t) => $t['name'] === EdgeSupervisionPlan::HEARTBEAT_TASK));
-        $heal = app(EdgeSupervisionPlan::class)->selfHeal($this->php, $this->root);
-        $this->assertSame('NT AUTHORITY\\SYSTEM', $heal['principal']);
-        $this->assertSame('highest', $heal['run_level']);
+        $heal = $byName[EdgeSupervisionPlan::SELF_HEAL_TASK] ?? null;
+        $this->assertNotNull($heal, 'the self-heal is in the LOCAL SERVICE plan');
+        $this->assertSame('NT AUTHORITY\\LOCAL SERVICE', $heal['principal']);
+        $this->assertSame('limited', $heal['run_level']);
         $this->assertSame('at_startup', $heal['trigger']);
         $this->assertSame(2, $heal['repeat_minutes']);
         $this->assertFalse($heal['startup_db_retry'], 'it must run while MySQL is down');
         $this->assertStringEndsWith('edge:local:self-heal --if-needed', $heal['arguments']);
         $this->assertTrue(\App\Support\EdgeConsoleBoundary::isAllowed('edge:local:self-heal'));
+
+        $helper = app(EdgeSupervisionPlan::class)->selfHealHelper('C:\\Program Files\\Bingoo Edge', 'C:\\ProgramData\\BingooEdge', $this->plan());
+        $this->assertSame(EdgeSupervisionPlan::SELF_HEAL_HELPER_TASK, $helper['name']);
+        $this->assertSame('NT AUTHORITY\\SYSTEM', $helper['principal']);
+        $this->assertSame('highest', $helper['run_level']);
+        $this->assertSame('powershell.exe', $helper['executable']);
+        $this->assertSame('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\\Program Files\\Bingoo Edge\\selfheal\\Invoke-EdgeSelfHealHelper.ps1"', $helper['arguments']);
+        $this->assertStringNotContainsString('php', strtolower($helper['arguments'] . $helper['executable']), 'SYSTEM never runs PHP');
+        $this->assertSame('C:\\ProgramData\\BingooEdge\\state\\helper', $helper['config']['ipc_dir']);
+        $this->assertNotContains(EdgeSupervisionPlan::SELF_HEAL_TASK, $helper['config']['writer_tasks'], 'the heal is never stopped by its own helper');
+        $this->assertNotContains(EdgeSupervisionPlan::HEARTBEAT_TASK, $helper['config']['writer_tasks']);
+        $this->assertContains('BingooEdgePrintWorker', $helper['config']['writer_tasks']);
     }
 
     public function test_one_logical_instance_per_worker(): void
