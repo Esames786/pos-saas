@@ -676,6 +676,12 @@ class TenantProvisioner
             'tenant.offline-edge.branch.ca',
             'tenant.offline-edge.auto-takeover',
             'tenant.offline-edge.counter-install',
+            // EDGE 0.9.1 (K2) — Detach / Re-attach a branch's Branch Server. OWNER ONLY: this list feeds the Owner role alone
+            // (the Cashier (Counter) template is PosPermissionCatalog::cashier(), which deliberately does not carry them).
+            'tenant.offline-edge.detach',
+            'tenant.offline-edge.reattach',
+            // EDGE 0.9.1 (W8) — the branch's Branch Server "Alert email" field. OWNER ONLY, like Detach.
+            'tenant.offline-edge.alert-email',
 
             // Sales Controls — Promotions
             'tenant.promotions.index',

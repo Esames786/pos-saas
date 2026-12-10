@@ -186,9 +186,11 @@ class EdgeHeartbeatBuildReportMySqlTest extends MySqlTenantTestCase
         $this->assertSame('cloud', $res->json('holder'));
         $this->assertFalse($res->json('fenced'));
         $this->assertSame(1, (int) $res->json('seq'));
-        // The response is the pre-W-F contract plus the additive `capabilities` key — nothing removed or renamed.
+        // The response is the pre-W-F contract plus the additive `capabilities` key — nothing removed or renamed. EDGE 0.9.1 (K1)
+        // adds `detached` / `detached_at` / `detach_reason` (additive; a 0.9.0 appliance ignores keys it does not know).
         $this->assertSame([
             'status', 'branch_id', 'holder', 'edge_state', 'lease_ttl_seconds', 'expires_in_seconds', 'seq', 'server_time', 'fenced', 'released',
+            'detached', 'detached_at', 'detach_reason',
             'cloud_config_revision', 'cloud_config_watermark', 'stock_watermark', 'stock_as_of', 'returnable_watermark', 'returnable_as_of',
             'supplier_finance_watermark', 'supplier_finance_as_of', 'purchase_return_watermark', 'purchase_return_as_of', 'capabilities',
         ], array_keys($res->json()));
