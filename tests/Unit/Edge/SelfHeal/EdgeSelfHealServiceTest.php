@@ -97,6 +97,7 @@ class EdgeSelfHealServiceTest extends TestCase
         $this->runner = new FakeStepRunner($this->db);
         $this->probe = new FakeIntegrityProbe();
         $this->own = new FakeOwnData();
+        $this->own->db = $this->db;
         $this->state = new RecordingHealState(new EdgeAuthorityStateFile($this->root . '/state'));
         $this->snapshots = new EdgeKeptSnapshotStore(new FixedKeyProvider(), $this->root . '/snapshots');
         $this->writers = new EdgeWriterTaskControl('tasks', $this->root . '/gateway/service-plan.json', function (array $cmd, int $timeout): array {
@@ -259,7 +260,7 @@ class EdgeSelfHealServiceTest extends TestCase
         $this->assertStringNotContainsString('PrintAgent', json_encode($this->writerCalls));
 
         // child steps in order: schema -> Cloud pull -> health; CHECK TABLE twice (detect + verify)
-        $this->assertSame(['edge:local:db-init', 'edge:local:bootstrap-pull', 'edge:local:health'], $this->runner->calls);
+        $this->assertSame(['edge:local:db-init', 'edge:local:bootstrap-pull', 'edge:local:health', 'edge:local:journal'], $this->runner->calls, 'the journal is re-seeded last');
         $this->assertSame(2, $this->probe->calls);
         $this->assertSame(['capture-1.enc'], $this->own->restoredFrom);
 
@@ -272,12 +273,50 @@ class EdgeSelfHealServiceTest extends TestCase
         $this->assertFalse($h['writers_stopped']);
         $this->assertSame('cloud', $h['bookmarks']['summary']['bootstrap']['source']);
         $this->assertFileDoesNotExist($this->root . '/state/heal.request', 'the request this heal served is consumed');
+        $this->assertFileExists($this->root . '/state/heal.request.served', '... and kept as evidence');
+        $this->assertSame($this->t->toIso8601String(), $h['rebuilt_at'], 'the moment the database was replaced (stale enrolment assertions)');
+        $this->assertNull($h['action_needed']);
+        $this->assertSame('ok', $h['journal_checkpoint']);
+        $this->assertSame(['outbox_unsynced' => 2, 'credentials' => 3, 'local_customers' => 0], $h['own_data']['restore']['present'], 'counted again in the rebuilt database');
         $this->assertStringNotContainsString(self::SECRET, $this->stateFileText(), 'no secret in the state file');
 
         // and the next 2-minute run is a quiet healthy check (the old marker is behind the cursor)
         $this->db->uptime = 999999;
         $r = $this->heal(atSeconds: 120);
         $this->assertSame('healthy', $r['result']);
+    }
+
+    public function test_a_backup_written_heal_request_with_appended_updates_is_read_by_its_reason(): void
+    {
+        file_put_contents($this->root . '/state/heal.request', json_encode(['v' => 1, 'requested_at' => '2026-12-10T09:58:00+00:00', 'requested_by' => 'backup',
+            'reason' => 'backup could not read sales_orders (errno 2013)', 'updates' => [['at' => '2026-12-10T09:59:00+00:00', 'reason' => 'again']]]));
+        $r = $this->heal(EdgeSelfHealService::MODE_CHECK_ONLY);
+        $this->assertSame('healthy', $r['result'], 'a full check found nothing: a false alarm');
+        $this->assertSame('request', $r['findings'][0]['what']);
+        $this->assertStringContainsString('backup could not read sales_orders', $r['findings'][0]['detail']);
+        $this->assertFileExists($this->root . '/state/heal.request', '--check-only never consumes a request');
+
+        file_put_contents($this->root . '/state/heal.request', 'not json at all');
+        $this->assertSame('unreadable request file', $this->state->request()['reason'], 'an unreadable request still counts');
+    }
+
+    public function test_pins_of_an_older_activation_generation_are_the_one_human_action_after_a_heal(): void
+    {
+        $this->db->census = [0, 2, 0];
+        $this->own->capture = ['ok' => true, 'file' => 'capture-epoch.enc', 'counts' => ['edge_sync_outbox' => 0, 'edge_local_user_credentials' => 2, 'customers' => 5], 'unreadable_tables' => []];
+        $this->own->restore = ['ok' => true, 'source' => 'capture:capture-epoch.enc', 'counts' => ['credentials' => 2], 'missing' => [
+            'credentials_stale_epoch: 2 PIN/password credential(s) belong to activation generation(s) 3 but this Branch Server is generation 4 - they were kept, not re-stamped; re-enrol those users through the setup wizard user step.',
+        ]];
+        $this->crashMarker();
+        $r = $this->heal();
+
+        $this->assertSame('healed', $r['result'], json_encode($r));
+        $this->assertStringContainsString('ACTION: re-enrol the PIN users', $r['detail']);
+        $h = $this->state->heal();
+        $this->assertStringContainsString('credentials_stale_epoch: 2', $h['action_needed']);
+        $this->assertTrue($h['own_data']['proven'], 'the 2 PINs were proven captured from S4\'s per-table counts');
+        $this->assertSame(['outbox_unsynced' => 0, 'credentials' => 2, 'local_customers' => 5], EdgeSelfHealService::ownCounts(['edge_sync_outbox' => 0, 'edge_local_user_credentials' => 2, 'customers' => 5, 'edge_local_meta' => 1]));
+        $this->assertSame(['credentials' => 1], EdgeSelfHealService::ownCounts(['credentials' => 1, 'edge_local_user_credentials' => 9]), 'category keys win');
     }
 
     public function test_own_data_that_cannot_be_proven_stops_before_anything_moves_and_is_retried_after_the_back_off(): void
@@ -872,6 +911,9 @@ class FakeOwnData implements EdgeOwnDataRecoveryContract
 
     public array $restoredFrom = [];
 
+    /** the restore writes into this server: its census afterwards is what the restore says it put back */
+    public ?FakeHealDb $db = null;
+
     public function captureFromLiveDb(): array
     {
         $this->captures++;
@@ -882,8 +924,13 @@ class FakeOwnData implements EdgeOwnDataRecoveryContract
     public function restoreInto(?string $capturedFile): array
     {
         $this->restoredFrom[] = $capturedFile;
+        $r = $this->restore ?? ['ok' => true, 'source' => $capturedFile !== null ? 'capture' : 'backup', 'counts' => $this->capture['counts'], 'missing' => []];
+        if ($this->db !== null) {
+            $c = $r['counts'];
+            $this->db->census = [(int) ($c['outbox_unsynced'] ?? 0), (int) ($c['credentials'] ?? 0), (int) ($c['local_customers'] ?? 0)];
+        }
 
-        return $this->restore ?? ['ok' => true, 'source' => $capturedFile !== null ? 'capture' : 'backup', 'counts' => $this->capture['counts'], 'missing' => []];
+        return $r;
     }
 
     public function unsyncedEventCount(): ?int

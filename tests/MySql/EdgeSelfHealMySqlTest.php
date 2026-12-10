@@ -293,8 +293,11 @@ class EdgeSelfHealMySqlTest extends MySqlTenantTestCase
 
         // rebuilt + bound again from the kept snapshot, with no internet; own data back; K3 seeded
         DB::purge('tenant');
-        $this->assertSame(['edge:local:db-init', 'edge:local:bootstrap-pull', 'edge:local:health'], $runner->calls);
+        // ... and the journal is checkpointed from the rebuilt DB before the writers come back (S4 K6)
+        $this->assertSame(['edge:local:db-init', 'edge:local:bootstrap-pull', 'edge:local:health', 'edge:local:journal'], $runner->calls);
         $h = $state->heal();
+        $this->assertSame('2026-12-10T10:00:00+00:00', $h['rebuilt_at'], 'the rebuild time is recorded (assertions issued before it can be refused)');
+        $this->assertSame('ok', $h['journal_checkpoint']);
         $this->assertSame('snapshot', $h['bookmarks']['summary']['bootstrap']['source']);
         $this->assertTrue(DB::connection('tenant')->table('products')->where('sku', 'KEPTDISH')->exists());
         $this->assertSame('pending', DB::connection('tenant')->table('edge_sync_outbox')->where('sale_uuid', 'SALE-HEAL-0001')->value('state'));

@@ -136,6 +136,10 @@ class EdgeSelfHealPackagingTest extends TestCase
         $this->assertLessThan($stop, $chk, 'a broken database is rebuilt before anything is stopped or staged');
         $this->assertLessThan($apply, $chk);
         $this->assertStringContainsString('[switch]$SkipSelfHeal', $u);
+        $journal = strpos($u, '& $php $launcher edge:local:journal --checkpoint --json --no-interaction');
+        $this->assertNotFalse($journal, 'K6: the update seeds the sales journal');
+        $this->assertGreaterThan($apply, $journal, 'on the upgraded database');
+        $this->assertLessThan(strpos($u, "\$planArgs = @('edge:local:service-plan'"), $journal, 'before the new services start');
         $this->assertStringContainsString("if (\$keepRunning.Count -gt 0) { \$stopArgs['Exclude'] = \$keepRunning }", $u, 'the heartbeat loop keeps running through the update');
 
         $w = $this->script('wizard/BingooEdgeWizard.psm1');
@@ -152,6 +156,11 @@ class EdgeSelfHealPackagingTest extends TestCase
         $this->assertStringContainsString("@('edge:local:self-heal', '--ensure-durability', '--json') -Package", $prepFn);
         $this->assertStringContainsString("@('edge:local:self-heal', '--force-check', '--json') -Package", $prepFn);
         $this->assertStringContainsString('WIZARD_DB_SELF_HEAL', $prepFn);
+        preg_match('/function Invoke-WizInstall\b.*?\n}\n/s', $w, $m);
+        $install = $m[0] ?? '';
+        $seed = strpos($install, "Invoke-WizArtisan \$ctx @('edge:local:journal', '--checkpoint', '--json')");
+        $this->assertNotFalse($seed, 'K6: a new install seeds the sales journal');
+        $this->assertGreaterThan(strpos($install, '$enrolled = Invoke-WizEnrollUsers'), $seed, 'after the PINs are enrolled');
         foreach (['innodb_flush_log_at_trx_commit=1', 'innodb_doublewrite=ON'] as $line) {
             $this->assertStringContainsString("'" . $line . "'", $w, 'a new install writes ' . $line);
         }
