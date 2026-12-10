@@ -34,6 +34,7 @@ use Illuminate\Support\Str;
  *                               → entitlement + rollout (assertSetupAccessAllowed) + route permission
  *   setup-code                  → additionally tenant.offline-edge.security (in-controller)
  *   security / cancel / revoke / setup-code cancel → permission + ownership ONLY (security controls)
+ *   detach / reattach (0.9.1)   → OWNER-ONLY permission (route name == permission, re-checked here); no entitlement gate
  *   ca-public                   → a 30-minute signed URL issued by the phone page (public CA material only)
  */
 class OfflineEdgeController extends Controller
@@ -183,6 +184,143 @@ class OfflineEdgeController extends Controller
         return redirect($this->backTo())->with('status', $enabled
             ? 'Automatic Offline Takeover is ON for ' . $branch->name . ' (after ' . (int) $branch->edge_auto_takeover_after_seconds . ' seconds). The Branch Server applies it on its next refresh — only where its own switch allows it.'
             : 'Automatic Offline Takeover is OFF for ' . $branch->name . '.');
+    }
+
+    /* ── EDGE 0.9.1 (K2, owner 10 Dec 2026): Detach / Re-attach a branch's Branch Server ───────────────────────────── */
+
+    public const DETACH_PERMISSION = 'tenant.offline-edge.detach';
+    public const REATTACH_PERMISSION = 'tenant.offline-edge.reattach';
+    /** Granted to the Owner role ONLY (TenantProvisioner's Owner list; never copied to a template / demo role). */
+    public const OWNER_ONLY_PERMISSIONS = [self::DETACH_PERMISSION, self::REATTACH_PERMISSION];
+    /** The word the Owner types to detach a Branch Server that is selling offline right now. */
+    public const DETACH_TYPED_WORD = 'DETACH';
+
+    /**
+     * Detach: the Online POS stops waiting for this branch's Branch Server (a broken or switched-off PC can never pause it).
+     * Owner-only (route permission == route name, + the same check here), CSRF, a browser confirm, and — while the Branch
+     * Server is selling offline — a typed DETACH. Its offline sales still reach the Cloud. Audited.
+     */
+    public function detach(Request $request, Branch $branch)
+    {
+        abort_unless((bool) auth('tenant')->user()?->can(self::DETACH_PERMISSION), 403, 'Permission denied.');
+        $data = $request->validate([
+            'reason'       => ['nullable', 'string', 'max:190'],
+            'confirm_text' => ['nullable', 'string', 'max:40'],
+        ]);
+        $device = $this->pairing->activeDeviceForBranch((int) app('tenant')->id, (int) $branch->id);
+        $typed = strtoupper(trim((string) ($data['confirm_text'] ?? ''))) === self::DETACH_TYPED_WORD;
+        $leases = app(\App\Services\Edge\EdgeAuthorityLeaseService::class);
+        try {
+            $result = $leases->detach((int) $branch->id, (string) ($device?->public_uuid ?? ''), (int) auth('tenant')->id(), $data['reason'] ?? null, $typed);
+        } catch (\RuntimeException $e) {
+            return redirect($this->backTo())->withErrors(['detach' => match ($e->getMessage()) {
+                \App\Services\Edge\EdgeAuthorityLeaseService::DETACH_NEEDS_TYPED_CONFIRMATION => 'The Branch Server of ' . $branch->name
+                    . ' is selling offline right now. To detach it anyway, type ' . self::DETACH_TYPED_WORD . ' in the box. Its offline sales will still reach the Cloud.',
+                \App\Services\Edge\EdgeAuthorityLeaseService::DETACH_ALREADY_DETACHED => $branch->name . ' is already detached.',
+                \App\Services\Edge\EdgeAuthorityLeaseService::DETACH_NO_BRANCH_SERVER => 'No Branch Server is paired to ' . $branch->name . '.',
+                default => 'Could not detach: ' . $e->getMessage(),
+            }]);
+        }
+
+        \Illuminate\Support\Facades\Log::info('[edge-setup-audit] edge.branch.detached', [
+            'tenant_id' => app('tenant')->id, 'branch_id' => $branch->id, 'user_id' => (int) auth('tenant')->id(),
+            'device' => $device?->public_uuid, 'reason' => $data['reason'] ?? null, 'was_selling_offline' => $result['was_edge_holder'],
+            'typed_confirmation' => $typed, 'last_heartbeat_at' => $result['last_heartbeat_at'],
+        ]);
+
+        return redirect($this->backTo())->with('status', $branch->name . ' is detached from its Branch Server. The Online POS keeps selling, even if the Branch Server goes quiet.'
+            . ($result['was_edge_holder'] ? ' The offline sales on the Branch Server will still reach the Cloud.' : '')
+            . ' Press Re-attach when the Branch Server is fixed.');
+    }
+
+    /**
+     * Re-attach: the Branch Server protects offline selling again. Never refused for silence — the Owner is WARNED when its
+     * last message is more than 2 minutes old (the Online POS keeps selling until the Branch Server's next message). Audited.
+     */
+    public function reattach(Request $request, Branch $branch)
+    {
+        abort_unless((bool) auth('tenant')->user()?->can(self::REATTACH_PERMISSION), 403, 'Permission denied.');
+        $leases = app(\App\Services\Edge\EdgeAuthorityLeaseService::class);
+        try {
+            $result = $leases->reattach((int) $branch->id, (int) auth('tenant')->id());
+        } catch (\RuntimeException $e) {
+            return redirect($this->backTo())->withErrors(['detach' => $e->getMessage() === \App\Services\Edge\EdgeAuthorityLeaseService::REATTACH_NOT_DETACHED
+                ? $branch->name . ' is not detached.'
+                : 'Could not re-attach: ' . $e->getMessage()]);
+        }
+        $silent = $result['silent_seconds'];
+        $warn = $silent === null || $silent > \App\Services\Edge\EdgeAuthorityLeaseService::SILENT_AFTER_SECONDS;
+
+        \Illuminate\Support\Facades\Log::info('[edge-setup-audit] edge.branch.reattached', [
+            'tenant_id' => app('tenant')->id, 'branch_id' => $branch->id, 'user_id' => (int) auth('tenant')->id(),
+            'last_heartbeat_at' => $result['last_heartbeat_at'], 'silent_seconds' => $silent, 'warned' => $warn,
+        ]);
+
+        $redirect = redirect($this->backTo())->with('status', $branch->name . ' is re-attached to its Branch Server.');
+        if ($warn) {
+            $redirect->with('warning', $silent === null
+                ? 'The Branch Server of ' . $branch->name . ' has not sent any message yet. The Online POS keeps selling; protection starts when the Branch Server connects.'
+                : 'The Branch Server of ' . $branch->name . ' has been silent since ' . $this->localTime(now()->subSeconds($silent))
+                    . '. The Online POS keeps selling for now; protection starts again with its next message. If it stays switched off, detach it again.');
+        }
+
+        return $redirect;
+    }
+
+    /**
+     * The one plain-language status line per paired branch (owner's rule: an 8th-class reader understands it). Precedence:
+     * Detached → Not heard from yet → Silent since (no message for 2 minutes) → Unknown (old version: no health in its
+     * messages) → Healthy / Sick: reason / Repairing itself.
+     *
+     * @param  \Illuminate\Support\Collection<int,string>  $names  user id => name
+     * @return array{state:string, text:string, badge:string, note:?string, detached:bool, selling_offline:bool, silent:bool, detach_reason:?string}
+     */
+    public static function serverStatus(?\App\Models\Tenant\EdgeBranchAuthorityLease $lease, $names, string $tz): array
+    {
+        $at = fn ($t) => $t ? $t->copy()->setTimezone($tz)->format('j M, g:i A') : '';
+        $out = ['note' => null, 'detached' => false, 'selling_offline' => false, 'silent' => false, 'detach_reason' => null];
+        if ($lease && $lease->isDetached()) {
+            $who = $lease->detached_by_user_id ? ($names[$lease->detached_by_user_id] ?? null) : null;
+
+            return ['state' => 'detached', 'text' => 'Detached by ' . ($who ?: 'the owner') . ' at ' . $at($lease->detached_at),
+                'badge' => 'bg-secondary-subtle text-secondary', 'detached' => true,
+                'note' => 'The Online POS keeps selling and never waits for this Branch Server.',
+                'detach_reason' => $lease->detach_reason ? (string) $lease->detach_reason : null,
+                'silent' => $lease->last_heartbeat_at === null
+                    || now()->getTimestamp() - $lease->last_heartbeat_at->getTimestamp() > \App\Services\Edge\EdgeAuthorityLeaseService::SILENT_AFTER_SECONDS,
+                'silent_since' => $lease->last_heartbeat_at ? $at($lease->last_heartbeat_at) : null] + $out;
+        }
+        $out['selling_offline'] = $lease !== null && $lease->holder === \App\Models\Tenant\EdgeBranchAuthorityLease::HOLDER_EDGE;
+        if ($out['selling_offline']) {
+            $out['note'] = 'Selling offline now — the Online POS is paused for this branch until the Branch Server returns to Online.';
+        }
+        if (! $lease || $lease->last_heartbeat_at === null) {
+            return ['state' => 'waiting', 'text' => 'Not heard from yet', 'badge' => 'bg-secondary-subtle text-secondary'] + $out;
+        }
+        $age = now()->getTimestamp() - $lease->last_heartbeat_at->getTimestamp();
+        if ($age > \App\Services\Edge\EdgeAuthorityLeaseService::SILENT_AFTER_SECONDS) {
+            return ['state' => 'silent', 'text' => 'Silent since ' . $at($lease->last_heartbeat_at) . ' (no message for more than 2 minutes)',
+                'badge' => 'bg-danger-subtle text-danger', 'silent' => true, 'silent_since' => $at($lease->last_heartbeat_at)] + $out;
+        }
+        $healthAge = $lease->edge_health_at ? $lease->last_heartbeat_at->getTimestamp() - $lease->edge_health_at->getTimestamp() : null;
+        if ($lease->edge_health === null || $healthAge === null || $healthAge > \App\Services\Edge\EdgeAuthorityLeaseService::SILENT_AFTER_SECONDS) {
+            return ['state' => 'unknown', 'text' => 'Unknown (old Branch Server version)', 'badge' => 'bg-secondary-subtle text-secondary'] + $out;
+        }
+
+        return match ((string) $lease->edge_health) {
+            \App\Models\Tenant\EdgeBranchAuthorityLease::HEALTH_OK => ['state' => 'healthy', 'text' => 'Healthy', 'badge' => 'bg-success-subtle text-success'] + $out,
+            \App\Models\Tenant\EdgeBranchAuthorityLease::HEALTH_HEALING => ['state' => 'repairing', 'text' => 'Repairing itself', 'badge' => 'bg-warning-subtle text-warning',
+                'note' => $out['note'] ?? 'The Online POS keeps selling.'] + $out,
+            default => ['state' => 'sick', 'text' => 'Sick: ' . ($lease->edge_health_reason ?: 'its database has a problem'), 'badge' => 'bg-danger-subtle text-danger',
+                'note' => $out['note'] ?? 'The Online POS keeps selling.'] + $out,
+        };
+    }
+
+    private function localTime($instant): string
+    {
+        $tz = app(\App\Support\TenantClock::class)->displayTimezone(auth('tenant')->user());
+
+        return $instant->copy()->setTimezone($tz)->format('j M, g:i A');
     }
 
     /** Cancel a branch's live setup code and any unexpired setup token. SECURITY control. */
@@ -473,8 +611,16 @@ class OfflineEdgeController extends Controller
         $branches = Branch::where('status', 'active')->orderBy('name')->get();
         $devices  = EdgeDevice::active()->where('tenant_id', $tenant->id)->get()->keyBy('branch_id');
         $latest   = $this->releases->latestServable();
+        // EDGE 0.9.1 (K1/K2) — the Cloud's lease per branch, for the one-line Branch Server status + Detach / Re-attach.
+        try {
+            $leases = \App\Models\Tenant\EdgeBranchAuthorityLease::on('tenant')->whereIn('branch_id', $branches->pluck('id'))->get()->keyBy('branch_id');
+        } catch (\Throwable $e) {
+            $leases = collect();
+        }
+        $names = \App\Models\Tenant\User::on('tenant')->whereIn('id', $leases->pluck('detached_by_user_id')->filter()->unique()->values())->pluck('name', 'id');
+        $tz = app(\App\Support\TenantClock::class)->displayTimezone(auth('tenant')->user());
 
-        $rows = $branches->map(function (Branch $b) use ($tenant, $devices, $latest) {
+        $rows = $branches->map(function (Branch $b) use ($tenant, $devices, $latest, $leases, $names, $tz) {
             $liveCode = $this->pairing->liveCodeForBranch($tenant->id, $b->id);
             $device = $devices->get($b->id);
             $setup = $this->setup->liveSessionForBranch((int) $tenant->id, (int) $b->id);
@@ -495,6 +641,8 @@ class OfflineEdgeController extends Controller
                 'window'        => $device ? $this->profiles->maintenanceWindow($device, $b) : null,
                 'lan_ready'     => $device ? $device->hasLanProfile() : false,
                 'auto_takeover' => \App\Services\Edge\EdgeBootstrapService::autoTakeoverSetting($b),
+                // EDGE 0.9.1 — Healthy / Sick / Repairing / Silent since / Detached by / Unknown (only for a paired branch).
+                'server'        => $device ? self::serverStatus($leases->get($b->id), $names, $tz) : null,
             ];
         });
 
@@ -589,6 +737,10 @@ class OfflineEdgeController extends Controller
             'newCodeExpires'     => $newCodeExpires,
             'setupCode'          => $setupCode,
             'canSecurity'        => (bool) $user?->can(self::SECURITY_PERMISSION),
+            // EDGE 0.9.1 (K2) — Owner-only buttons.
+            'canDetach'          => (bool) $user?->can(self::DETACH_PERMISSION),
+            'canReattach'        => (bool) $user?->can(self::REATTACH_PERMISSION),
+            'detachWord'         => self::DETACH_TYPED_WORD,
             'rendererAvailable'  => $this->renderer() !== null,
             'enrollmentKeyId'    => $this->profiles->enrollmentKeyId(),
             // SWITCHOVER AUTO-RECONCILE (24 Nov 2026): read-only list of what the Cloud fixed by itself after an offline period.

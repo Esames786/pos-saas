@@ -315,8 +315,12 @@ class TenantDemoSeeder extends Seeder
 
         // Give manager and cashier all owner permissions as a demo baseline
         if ($ownerRole) {
-            $managerRole->syncPermissions($ownerRole->permissions);
-            $cashierRole->syncPermissions($ownerRole->permissions);
+            // … except the OWNER-ONLY Branch Server Detach / Re-attach (EDGE 0.9.1, K2): no other role ever receives them.
+            $baseline = $ownerRole->permissions->reject(
+                fn ($p) => in_array($p->name, \App\Http\Controllers\Tenant\OfflineEdgeController::OWNER_ONLY_PERMISSIONS, true)
+            );
+            $managerRole->syncPermissions($baseline);
+            $cashierRole->syncPermissions($baseline);
         }
 
         $newUsers = [
