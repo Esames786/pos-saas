@@ -5,7 +5,9 @@
   (Ready as warm standby / Local Mode active / issues); the supervisor reads the sections: services, Cloud
   connectivity, authority state, binding, warm-standby freshness, sync outbox + permanent failures, print worker
   and printers, backup recency, updater/version, gateway certificate. NON-SECRET: no password, secret, key, token,
-  hash or raw payload is ever rendered. Server-rendered, no scripts (works with NO Internet); refreshes itself.
+  hash or raw payload is ever rendered. Server-rendered (works with NO Internet); refreshes itself. 0.9.1 K8: ONE small
+  inline script (no external file, works offline) polls /edge/local/pos/authority/switch-status — rendered ONLY while a
+  Switch to Offline is in progress (the idle page carries no script); without scripts the 30 s refresh shows the same status.
 --}}
 <!doctype html>
 <html lang="en">
@@ -94,6 +96,32 @@
             ? 'ON after ' . (int) ($autoTk['after_seconds'] ?? 300) . ' s of lost Cloud connection'
             : 'OFF' . (! empty($autoTk['cloud_enabled']) && empty($autoTk['allowed']) ? ' (on for the branch on the Cloud, not allowed on this Branch Server)' : '');
         $autoTkLast = ! empty($autoTk['last_decision']) ? 'last decision ' . $autoTk['last_decision'] . (! empty($autoTk['last_reasons']) ? ': ' . $autoTk['last_reasons'] : '') . (! empty($autoTk['last_decision_at']) ? ' (' . $autoTk['last_decision_at'] . ')' : '') : '';
+        // 0.9.1 K8: the Switch to Offline completes by itself. The safe moment (AUTHORITY_TAKEOVER_SAFE) is reached by the Cloud's
+        // cooperative hand-over or the countdown, and stale data is a warning — neither blocks the button. Any other open gate is
+        // shown as the ONE thing a person must do.
+        try {
+            $sw = app(\App\Services\Edge\EdgeOfflineSwitchService::class)->status();
+        } catch (\Throwable $e) {
+            $sw = null;
+        }
+        $swView = is_array($sw['switch'] ?? null) ? $sw['switch'] : null;
+        $swActive = (bool) ($swView['active'] ?? false);
+        $swShow = $swView !== null && ($swActive || in_array($swView['status'] ?? null, ['done', 'failed', 'cancelled'], true));
+        $swClass = $swActive ? 'warn' : (($swView['status'] ?? null) === 'done' ? 'ok' : 'bad');
+        $swCountdown = ! empty($swView['countdown']) ? 'Time left: ' . $swView['countdown'] : '';
+        $hardBlocked = array_values(array_diff($blockedGates, ['AUTHORITY_TAKEOVER_SAFE', 'STANDBY_FRESH_ENOUGH']));
+        $staleWarn = in_array('STANDBY_FRESH_ENOUGH', $blockedGates, true);
+        $firstAction = null;
+        foreach (\App\Services\Edge\EdgeOfflineSwitchService::ACTIONS as $g => $a) {
+            if (in_array($g, $hardBlocked, true)) {
+                $firstAction = $a ?? 'the local database is being checked / repaired — the switch waits for it by itself';
+                break;
+            }
+        }
+        $readinessText = $hardBlocked === []
+            ? 'ready — Switch to Offline completes by itself' . ($staleWarn ? ' (warning: the menu / stock copy may not be the very latest — the switch still goes ahead)' : '')
+            : 'needs: ' . $firstAction . ' (' . implode(', ', $hardBlocked) . ')';
+        $returnEnabled = $isLocal || $swActive;
     @endphp
     <section class="headline" id="selling-authority" style="flex-direction:column;align-items:stretch;gap:.6rem">
         <h2 style="margin:0;font-size:.95rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">Selling authority</h2>
@@ -103,24 +131,31 @@
         <dl>
             <dt>Internet / Cloud</dt><dd class="{{ $connOk ? 'ok' : 'warn' }}">{{ $auth['connection_state'] ?? 'unknown' }} @if(!empty($auth['last_heartbeat_ack_at']))<span class="muted">· last Cloud acknowledgement {{ $auth['last_heartbeat_ack_at'] }}</span>@endif</dd>
             <dt>Who sells now</dt><dd class="{{ $isLocal ? 'warn' : 'ok' }}"><strong>{{ $isLocal ? 'This Branch Server — OFFLINE (Local Mode)' : 'Cloud — ONLINE POS' }}</strong> <span class="muted">· {{ str_replace('_', ' ', (string) ($report['status'] ?? '')) }}</span></dd>
-            <dt>Offline readiness</dt><dd class="{{ $blockedGates === [] ? 'ok' : 'bad' }}">{{ $blockedGates === [] ? 'ready — every takeover gate passes' : 'blocked: ' . implode(', ', $blockedGates) }}</dd>
+            <dt>Offline readiness</dt><dd id="offline-readiness" class="{{ $hardBlocked === [] ? ($staleWarn ? 'warn' : 'ok') : 'bad' }}">{{ $readinessText }}</dd>
             <dt>Return readiness</dt><dd class="{{ empty($auth['handback_blockers']) ? 'ok' : 'warn' }}">{{ empty($auth['handback_blockers']) ? ($isLocal ? 'ready — sync clean, Cloud reachable' : 'n/a — the Cloud sells now') : 'blocked: ' . implode(', ', (array) $auth['handback_blockers']) }}</dd>
             <dt>Configuration / stock freshness</dt><dd class="{{ (($report['freshness']['config']['ok'] ?? false) && ($report['freshness']['stock']['ok'] ?? false)) ? 'ok' : 'warn' }}">config {{ ($report['freshness']['config']['ok'] ?? false) ? 'fresh' : 'stale/unknown' }} (rev {{ $report['freshness']['config']['applied_revision'] ?? '—' }}) · stock {{ ($report['freshness']['stock']['ok'] ?? false) ? 'fresh' : 'stale/unknown' }}</dd>
             <dt>Sync to Cloud</dt><dd class="{{ (($report['sync']['outbox_pending'] ?? 0) + ($report['sync']['outbox_failed_permanent'] ?? 0)) > 0 ? 'warn' : 'ok' }}">pending {{ $report['sync']['outbox_pending'] ?? '—' }} · in flight {{ $report['sync']['outbox_leased'] ?? '—' }} · needs attention {{ $report['sync']['outbox_failed_permanent'] ?? '—' }}</dd>
             <dt>Printers</dt><dd>{{ $printerText }}</dd>
             <dt>Automatic Offline Takeover</dt><dd id="auto-takeover" class="{{ ! empty($autoTk['enabled']) ? 'warn' : 'muted' }}">{{ $autoTkText }}@if($autoTkLast !== '')<div class="muted">{{ $autoTkLast }}</div>@endif</dd>
         </dl>
+        {{-- 0.9.1 K8: live status of a Switch to Offline (server-rendered now; the script below keeps it current). --}}
+        <div id="switch-status" role="status" data-active="{{ $swActive ? '1' : '0' }}" class="{{ $swClass }}" style="border:1px solid currentColor;border-radius:8px;padding:.5rem .8rem;{{ $swShow ? '' : 'display:none' }}">
+            <strong id="switch-status-message">{{ $swView['message'] ?? '' }}</strong>
+            <div id="switch-status-countdown" style="font-size:1.3rem;font-weight:600;{{ $swCountdown === '' ? 'display:none' : '' }}">{{ $swCountdown }}</div>
+            <div id="switch-status-action" class="bad" style="{{ empty($swView['action']) ? 'display:none' : '' }}">{{ $swView['action'] ?? '' }}</div>
+            <div id="switch-status-warnings" class="warn" style="{{ empty($swView['warnings']) ? 'display:none' : '' }}">{{ implode(' ', (array) ($swView['warnings'] ?? [])) }}</div>
+        </div>
         @if($canControl)
             <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center">
-                <form method="POST" action="{{ url('/edge/local/pos/authority/switch-offline') }}" style="margin:0" onsubmit="return confirm('Switch this branch to OFFLINE?\n\nOnly when the Internet is really down. The Branch Server will refuse if the Cloud still holds the branch or any readiness gate is blocked. Cashiers then use the BINGOO Offline POS.');">
+                <form method="POST" action="{{ url('/edge/local/pos/authority/switch-offline') }}" style="margin:0" onsubmit="return confirm('Switch this branch to OFFLINE?\n\nPress once. The Branch Server finishes the switch by itself: at once while the Cloud still answers, otherwise when the countdown ends. Cashiers then use the BINGOO Offline POS.');">
                     @csrf<input type="hidden" name="confirm" value="yes">
-                    <button type="submit" id="btn-switch-offline" style="background:rgba(79,70,229,.25);border-color:var(--accent);font-weight:600;padding:.7rem 1.2rem" @disabled($isLocal)>Switch to Offline</button>
+                    <button type="submit" id="btn-switch-offline" style="background:rgba(79,70,229,.25);border-color:var(--accent);font-weight:600;padding:.7rem 1.2rem" @disabled($isLocal || $swActive)>{{ $swActive ? 'Switching to Offline…' : 'Switch to Offline' }}</button>
                 </form>
-                <form method="POST" action="{{ url('/edge/local/pos/authority/return-online') }}" style="margin:0" onsubmit="return confirm('Return this branch to ONLINE?\n\nThe Branch Server will refuse while any sale is still syncing or the Cloud is not reachable. Close the Edge shift first. Cashiers then go back to the BINGOO Online POS.');">
+                <form method="POST" action="{{ url('/edge/local/pos/authority/return-online') }}" style="margin:0" onsubmit="return confirm('Return this branch to ONLINE?\n\nWhile a Switch to Offline is still running this cancels it. Otherwise the Branch Server will refuse while any sale is still syncing or the Cloud is not reachable. Close the Edge shift first. Cashiers then go back to the BINGOO Online POS.');">
                     @csrf<input type="hidden" name="confirm" value="yes">
-                    <button type="submit" id="btn-return-online" style="background:rgba(22,163,74,.2);border-color:var(--ok);font-weight:600;padding:.7rem 1.2rem" @disabled(! $isLocal)>Return to Online</button>
+                    <button type="submit" id="btn-return-online" style="background:rgba(22,163,74,.2);border-color:var(--ok);font-weight:600;padding:.7rem 1.2rem" @disabled(! $returnEnabled)>Return to Online</button>
                 </form>
-                <span class="muted">Supervised only — no automatic failover, no stale override here. The CLI stays the recovery tool.</span>
+                <span class="muted">Supervised only — a person presses once, the Branch Server completes it. No automatic failover, no stale override here.</span>
             </div>
         @else
             <span class="muted">Switching this branch Offline / Online needs the Offline Edge security permission ({{ \App\Http\Controllers\Edge\EdgeLocalAuthorityControlController::PERMISSION }}) — ask the owner.</span>
@@ -300,5 +335,42 @@
         </dl>
     </section>
 </main>
+{{-- 0.9.1 K8 — keeps the Switch to Offline status current while it runs (inline, no external file: works with NO Internet).
+     Rendered ONLY while a switch is in progress: the idle page stays script-free. --}}
+@if($swActive)
+<script>
+(function () {
+    var box = document.getElementById('switch-status');
+    if (!box || box.getAttribute('data-active') !== '1') { return; }
+    var url = '{{ url('/edge/local/pos/authority/switch-status') }}';
+    var healing = 'Branch Server theek ho raha hai… The switch continues by itself — nobody needs to press again.';
+    var left = null;
+    function el(id) { return document.getElementById(id); }
+    function show(id, text) { var e = el(id); if (!e) { return; } e.textContent = text || ''; e.style.display = text ? '' : 'none'; }
+    function mmss(s) { s = Math.max(0, s | 0); var m = Math.floor(s / 60), r = s % 60; return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r; }
+    function render(d) {
+        var sw = d && d.switch ? d.switch : null;
+        if (!sw) { show('switch-status-message', d && d.healing ? healing : ''); return; }
+        box.style.display = '';
+        box.className = sw.active ? 'warn' : (sw.status === 'done' ? 'ok' : 'bad');
+        show('switch-status-message', sw.message || (d.healing ? healing : 'Switching to Offline…'));
+        left = (typeof sw.remaining_seconds === 'number') ? sw.remaining_seconds : null;
+        show('switch-status-countdown', left !== null ? 'Time left: ' + mmss(left) : '');
+        show('switch-status-action', sw.action || '');
+        show('switch-status-warnings', (sw.warnings || []).join(' '));
+        if (!sw.active) { setTimeout(function () { window.location.reload(); }, 1500); return true; }
+        return false;
+    }
+    function poll() {
+        fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'application/json' } })
+            .then(function (r) { if (!r.ok) { throw new Error('status ' + r.status); } return r.json(); })
+            .then(function (d) { if (!render(d)) { setTimeout(poll, 2000); } })
+            .catch(function () { show('switch-status-message', healing); setTimeout(poll, 3000); });
+    }
+    setInterval(function () { if (left !== null && left > 0) { left -= 1; show('switch-status-countdown', 'Time left: ' + mmss(left)); } }, 1000);
+    poll();
+})();
+</script>
+@endif
 </body>
 </html>

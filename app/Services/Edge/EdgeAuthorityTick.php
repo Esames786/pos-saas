@@ -8,15 +8,25 @@ use Throwable;
 /**
  * OFFLINE EDGE — Q: ONE tick of the supervised authority worker. Deterministic, restart-safe, bounded work:
  *
- *   1. heartbeat (P lease renewal; a failure is recorded, never acted on);
- *   2. connection state machine evaluation (persisted + audited);
- *   3. STANDBY and acknowledged → warm-standby freshness (config refresh when behind, stock baseline when behind);
+ *   1. heartbeat (P lease renewal; a failure is recorded, never acted on) — 0.9.1: ONLY when the heartbeat loop
+ *      (edge:local:heartbeat-loop) is not alive. While the loop beats (its stamp in state/authority.json is younger than
+ *      2 × interval) the worker reads the last observed outcome instead of sending a second beat (mixed install / loop dead
+ *      → the worker beats itself, exactly as in 0.9.0);
+ *   2. 0.9.1 K8: advance a pending Switch to Offline (EdgeOfflineSwitchService — never throws into the tick);
+ *   3. connection state machine evaluation (persisted + audited);
+ *   4. STANDBY and acknowledged → warm-standby freshness (config refresh when behind, stock baseline when behind);
  *      LOCAL and acknowledged → resume authenticated sync: drain a bounded batch of the outbox, and once drained run a
  *      reconciliation pass (lost ACKs recovered exactly-once; divergences surfaced, never repaired) — the appliance
  *      REMAINS the writer throughout;
- *   4. evaluate again so the persisted state reflects what this tick changed.
+ *   5. evaluate again so the persisted state reflects what this tick changed.
  *
- * Nothing here ever changes authority_state: takeover and handback are supervised actions.
+ * 0.9.1 per-tick time budget (edge.authority.tick_budget_seconds, default 60): the pulls of step 4 run one after another and
+ * stop at the budget — the remaining areas are skipped ('skipped:budget') and simply run on the next tick. Between areas a
+ * fallback heartbeat is sent when the worker owns the beat and an interval has passed, so a slow pull can no longer starve
+ * the lease (10 Dec: 4 m 43 s without a beat).
+ *
+ * Nothing here changes authority_state except the operator-requested K8 switch it completes (a person pressed Switch to
+ * Offline; the system finishes it) and the optional auto-takeover (default OFF).
  */
 class EdgeAuthorityTick
 {
@@ -28,22 +38,51 @@ class EdgeAuthorityTick
         private readonly EdgeSyncSender $sender,
         private readonly EdgeSyncReconciliationClient $reconClient,
         private readonly EdgeSyncReconciliationService $recon,
+        private readonly ?EdgeOfflineSwitchService $switch = null,
+        private readonly ?EdgeLocalDbHealthProbe $probe = null,
     ) {
     }
 
     /** @return array{heartbeat:array, state:array, work:array} */
     public function run(string $owner = 'authority-worker'): array
     {
-        $hb = $this->authority->heartbeat();
+        $interval = max(1, (int) config('edge.authority.interval_seconds', 20));
+        $budget = max(5, (int) config('edge.authority.tick_budget_seconds', 60));
+        $deadline = microtime(true) + $budget;
+
+        $loopAlive = $this->loopAlive($interval);
+        $hb = $loopAlive
+            ? $this->authority->observedHeartbeat()
+            : $this->authority->heartbeat($this->health(), EdgeAuthorityStateFile::WRITER_WORKER);
+        $hb['by'] = $loopAlive ? 'heartbeat-loop' : 'worker';
+        $lastBeat = microtime(true);
+
+        // Fallback beats between slow pulls — only when the worker owns the beat (no live loop).
+        $between = function () use ($loopAlive, $interval, &$lastBeat): void {
+            if ($loopAlive || microtime(true) - $lastBeat < $interval) {
+                return;
+            }
+            try {
+                $this->authority->heartbeat($this->health(), EdgeAuthorityStateFile::WRITER_WORKER);
+            } catch (Throwable) {
+                // recorded by the next tick's own heartbeat; never thrown into the pull sequence
+            }
+            $lastBeat = microtime(true);
+        };
+
+        // K8: a pending Switch to Offline is completed by the worker (cooperative / countdown / after a heal).
+        $switch = ($this->switch ?? app(EdgeOfflineSwitchService::class))->advance($owner);
+
         $before = $this->states->evaluate();
         $work = ['kind' => 'none'];
 
         if ($hb['ok'] && $this->authority->state() === EdgeAuthorityService::STANDBY) {
-            $work = ['kind' => 'standby_freshness'] + $this->freshness->tick();
-            $work['live_state'] = $this->mirrorLiveState();
+            $work = ['kind' => 'standby_freshness'] + $this->freshness->tick('authority-worker', $deadline, $between);
+            $work['live_state'] = microtime(true) < $deadline ? $this->mirrorLiveState() : 'skipped:budget';
         } elseif ($hb['ok'] && $this->authority->state() === EdgeAuthorityService::LOCAL_ACTIVE) {
-            $work = ['kind' => 'local_sync'] + $this->drainAndReconcile($owner);
+            $work = ['kind' => 'local_sync'] + $this->drainAndReconcile($owner, $deadline);
         }
+        $work['switch'] = $switch;
 
         // EDGE 0.9 — OPTIONAL AUTOMATIC OFFLINE TAKEOVER (default OFF; effective only when the Cloud branch setting AND the appliance
         // allowance are both on). Runs on standby ticks whether or not this beat was acknowledged — a lapse is exactly when it can
@@ -60,6 +99,29 @@ class EdgeAuthorityTick
         $after = $this->states->evaluate();
 
         return ['heartbeat' => $hb, 'state' => $after, 'state_before_work' => $before['state'], 'work' => $work];
+    }
+
+    /** The heartbeat loop stamped state/authority.json within 2 × interval (an unreadable file = not alive → the worker beats). */
+    private function loopAlive(int $interval): bool
+    {
+        try {
+            return $this->authority->stateFile()->loopAlive(null, $interval);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /** The K1 health block for a worker-sent (fallback) beat; null (omitted) when it cannot be assessed. */
+    private function health(): ?array
+    {
+        try {
+            $probe = $this->probe ?? app(EdgeLocalDbHealthProbe::class);
+            $state = $this->authority->stateFile()->readFor($this->context->current());
+
+            return EdgeLocalDbHealthProbe::toHeartbeatBlock($probe->assess($state, true));
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -81,14 +143,20 @@ class EdgeAuthorityTick
      * Drain a bounded batch; when the outbox is fully drained run one reconciliation pass and record whether it is
      * clean. The reconciliation is READ-ONLY except for the exactly-once lost-ACK recovery.
      *
+     * 0.9.1: an optional deadline (microtime) stops the drain early (`outcomes.budget`); the rest is sent on the next tick.
+     *
      * @return array{drained:int, outcomes:array<string,int>, reconciled:bool, clean:?bool, findings:array<string,int>, error:?string}
      */
-    public function drainAndReconcile(string $owner): array
+    public function drainAndReconcile(string $owner, ?float $deadline = null): array
     {
         $batch = max(1, (int) config('edge.authority.drain_batch', 25));
         $outcomes = [];
         $sent = 0;
         for ($i = 0; $i < $batch; $i++) {
+            if ($deadline !== null && $i > 0 && microtime(true) >= $deadline) {
+                $outcomes['budget'] = 1; // the per-tick budget is spent — continue next tick
+                break;
+            }
             try {
                 $outcome = $this->sender->sendNext($owner);
             } catch (Throwable $e) {

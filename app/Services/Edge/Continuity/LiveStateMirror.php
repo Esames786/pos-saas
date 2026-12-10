@@ -49,8 +49,12 @@ class LiveStateMirror
 
     /**
      * The tick hook. Never throws; returns a short machine string for the tick's `work` report.
+     *
+     * $force (0.9.1 K8): skip the poll-interval rate limit — the cooperative Switch to Offline pulls the mirror ONCE MORE right
+     * after the Cloud acknowledged holder=edge (the Cloud refuses the branch's sales from then on, so this copy is complete).
+     * Every other guard (Branch Server, provisioned, STANDBY, integrity checks in apply()) is unchanged.
      */
-    public function refreshIfDue(): string
+    public function refreshIfDue(bool $force = false): string
     {
         try {
             if (! EdgeRuntime::isBranchServer()) {
@@ -65,7 +69,7 @@ class LiveStateMirror
             }
             $mirror = $this->metaRow();
             $poll = max(5, (int) config('edge.continuity.poll_seconds', 30));
-            if ($mirror && $mirror->last_attempt_at && Carbon::parse($mirror->last_attempt_at)->gt(now()->subSeconds($poll))) {
+            if (! $force && $mirror && $mirror->last_attempt_at && Carbon::parse($mirror->last_attempt_at)->gt(now()->subSeconds($poll))) {
                 return 'skipped:not-due';
             }
             $this->touchMeta(['last_attempt_at' => now()]);

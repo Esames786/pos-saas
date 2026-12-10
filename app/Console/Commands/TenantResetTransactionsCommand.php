@@ -298,6 +298,8 @@ class TenantResetTransactionsCommand extends Command
         // command refuses to run on a Branch Server).
         'edge_mirror_meta', 'edge_mirror_shifts', 'edge_mirror_table_sessions', 'edge_mirror_table_orders',
         'edge_mirror_order_lines', 'edge_mirror_held_sales', 'edge_mirror_adoptions',
+        // EDGE 0.9.1 SELF-HEAL (W1): the heartbeat loop's one-row write probe — Branch Server state, same class and reason.
+        'edge_local_health_probe',
         // EDGE PHASE 4 (offline add-customer): the appliance's customer_uuid → Cloud customer map is customer IDENTITY, kept
         // with the customers it names (a reset wipes transactions, never who the customers are).
         'customer_uuid_aliases',
