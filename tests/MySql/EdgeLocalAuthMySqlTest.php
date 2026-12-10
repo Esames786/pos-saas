@@ -364,6 +364,55 @@ class EdgeLocalAuthMySqlTest extends MySqlTenantTestCase
         $this->assertReject($this->assertion(['issued_at' => $now, 'expires_at' => $now + 100000]), 'lifetime exceeds ttl');
     }
 
+    /**
+     * 0.9.1 self-heal: a rebuilt database lost the consumed-jti table - an assertion issued before heal.rebuilt_at (K3 state file)
+     * may already have been used, so it is refused; one issued after the rebuild enrols normally.
+     */
+    public function test_an_assertion_issued_before_the_database_rebuild_is_refused(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'e10s3-state-' . bin2hex(random_bytes(4));
+        mkdir($dir, 0777, true);
+        config(['edge.state.dir' => $dir]);
+        try {
+            $now = time();
+            (new \App\Services\Edge\SelfHeal\EdgeSelfHealState(new \App\Services\Edge\EdgeAuthorityStateFile()))->put(['rebuilt_at' => gmdate('Y-m-d\TH:i:s\Z', $now - 60)]);
+            $this->assertSame($now - 60, EdgeEnrollmentConsumer::databaseRebuiltAt());
+
+            try {
+                $this->consumer()->consume($this->assertion(['issued_at' => $now - 61, 'expires_at' => $now + 200]), 'strongpass1');
+                $this->fail('an assertion issued before the rebuild must be refused');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('issued_before_database_rebuild', $e->getMessage());
+            }
+            $this->assertSame(0, EdgeLocalUserCredential::count());
+            $this->assertSame(0, EdgeConsumedAssertion::count(), 'its jti is not consumed either');
+            $this->assertSame('issued_before_database_rebuild', EdgeAuthAudit::query()->latest('id')->value('detail'));
+
+            $cred = $this->consumer()->consume($this->assertion(['issued_at' => $now - 60, 'expires_at' => $now + 200]), 'strongpass1');
+            $this->assertSame($this->userId, (int) $cred->user_id, 'issued at / after the rebuild: enrols');
+        } finally {
+            config(['edge.state.dir' => null]);
+            array_map('unlink', glob($dir . DIRECTORY_SEPARATOR . '*') ?: []);
+            @rmdir($dir);
+        }
+    }
+
+    public function test_a_never_rebuilt_database_has_no_rebuild_time(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'e10s3-state-' . bin2hex(random_bytes(4));
+        mkdir($dir, 0777, true);
+        config(['edge.state.dir' => $dir]);
+        try {
+            $this->assertNull(EdgeEnrollmentConsumer::databaseRebuiltAt());
+            $this->enroll('strongpass1');
+            $this->assertSame(1, EdgeLocalUserCredential::count());
+        } finally {
+            config(['edge.state.dir' => null]);
+            array_map('unlink', glob($dir . DIRECTORY_SEPARATOR . '*') ?: []);
+            @rmdir($dir);
+        }
+    }
+
     public function test_ineligible_user_without_employee_code_is_refused(): void
     {
         DB::connection('tenant')->table('users')->where('id', $this->userId)->update(['employee_code' => null]);
