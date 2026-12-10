@@ -72,9 +72,25 @@ class EdgeSupervisionMySqlTest extends MySqlTenantTestCase
             $this->assertSame($this->php, $t['executable']);
             $this->assertSame('at_startup', $t['trigger']);
             $this->assertSame(999, $t['restart_count']);
-            $this->assertTrue($t['startup_db_retry']);
+            // 0.9.1 W1: the heartbeat loop beats from the state file with the database down, so it alone never waits for MySQL
+            $this->assertSame($t['name'] !== EdgeSupervisionPlan::HEARTBEAT_TASK, $t['startup_db_retry'], $t['name']);
             $this->assertSame('cooperative', $t['stop']);
         }
+    }
+
+    /** 0.9.1 W3: the one elevated task is the self-heal, kept OUT of the LOCAL SERVICE writer plan (never stopped by an update). */
+    public function test_the_self_heal_task_is_the_only_elevated_task_and_runs_every_two_minutes_from_startup(): void
+    {
+        $this->assertNotContains(EdgeSupervisionPlan::SELF_HEAL_TASK, array_column($this->plan(), 'name'));
+        $this->assertCount(1, array_filter($this->plan(), fn ($t) => $t['name'] === EdgeSupervisionPlan::HEARTBEAT_TASK));
+        $heal = app(EdgeSupervisionPlan::class)->selfHeal($this->php, $this->root);
+        $this->assertSame('NT AUTHORITY\\SYSTEM', $heal['principal']);
+        $this->assertSame('highest', $heal['run_level']);
+        $this->assertSame('at_startup', $heal['trigger']);
+        $this->assertSame(2, $heal['repeat_minutes']);
+        $this->assertFalse($heal['startup_db_retry'], 'it must run while MySQL is down');
+        $this->assertStringEndsWith('edge:local:self-heal --if-needed', $heal['arguments']);
+        $this->assertTrue(\App\Support\EdgeConsoleBoundary::isAllowed('edge:local:self-heal'));
     }
 
     public function test_one_logical_instance_per_worker(): void
