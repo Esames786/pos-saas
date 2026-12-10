@@ -68,7 +68,7 @@ Readers: the owner and the engineers who build and install this. The incident re
 
 ### W3. Self-heal on PC start and on crash (appliance) — fixes C4
 
-- **New elevated startup task `BingooEdgeSelfHeal` (SYSTEM).** It runs before the others start. The heartbeat loop also triggers it on a MySQL crash loop: 2 stops in 10 minutes.
+- **Startup task `BingooEdgeSelfHeal` (LOCAL SERVICE) plus the one SYSTEM task `BingooEdgeSelfHealHelper`.** The self-heal runs at startup and every 2 minutes; the heartbeat loop also triggers it on a MySQL crash loop (2 stops in 10 minutes). Everything that needs administrator rights (stop/start MySQL, move/initialise the data folder, stop/start the writer tasks, `sc failure`, durability) is asked of the helper: a pinned PowerShell script with 11 allowlisted actions over request/response files. SYSTEM never runs PHP (privilege split, 11 Dec).
 - **Detect:**
   - the service will not start;
   - the error log shows corruption (`MY-011971`, `MY-013183`, …);
@@ -185,7 +185,7 @@ The owner chose one install over a separate manual repair. The steps below are w
 | Screen | Settings → Offline Edge | Status line + 2 buttons in the existing branches table. No new screen |
 | Appliance | local DB | New probe table; `edge_local_meta` unchanged (state also mirrored to `authority.json`) |
 | Appliance | files | `state\authority.json`, `journal\`, kept bootstrap snapshot, `mysql-data-broken-*` (max 2) |
-| Appliance | tasks | + `BingooEdgeHeartbeat` (LOCAL SERVICE), + `BingooEdgeSelfHeal` (SYSTEM, startup); `sc failure` on `BingooEdgeMySQL` |
+| Appliance | tasks | + `BingooEdgeHeartbeat` (LOCAL SERVICE), + `BingooEdgeSelfHeal` (LOCAL SERVICE, startup + every 2 min), + `BingooEdgeSelfHealHelper` (SYSTEM, the only one; PowerShell, no PHP); `sc failure` on `BingooEdgeMySQL` |
 | Tests | Cloud | Lease and heartbeat tests (health block, detached), Offline Edge page tests (status line, buttons, Owner-only), returnable `since` |
 | Tests | appliance | Heartbeat loop with MySQL stopped, self-heal (corrupt table, missing data folder, no internet), journal replay (P5), the 9 checks (P4), cooperative switch, countdown switch |
 
@@ -273,7 +273,7 @@ The owner chose one install over a separate manual repair. The steps below are w
 ### K5. Self-heal (S3)
 
 - **Command:** `edge:local:self-heal [--if-needed] [--check-only] [--force] [--json]`.
-- **Task `BingooEdgeSelfHeal`:** runs as SYSTEM at startup and every 2 minutes with `--if-needed`. When nothing is wrong it exits fast.
+- **Task `BingooEdgeSelfHeal`:** runs as LOCAL SERVICE at startup and every 2 minutes with `--if-needed`. When nothing is wrong it exits fast.
 - **It starts a heal when** any of these is true:
   - the request file `state/heal.request` exists (written by the heartbeat loop on a crash loop or a failed write probe);
   - the service will not start;
@@ -294,7 +294,7 @@ The owner chose one install over a separate manual repair. The steps below are w
 
 - **`EdgeSupervisionPlan` + `Register-EdgeServices.ps1`:**
   - add `BingooEdgeHeartbeat` (`edge:local:heartbeat-loop`, continuous, LOCAL SERVICE);
-  - add `BingooEdgeSelfHeal` (K5, SYSTEM);
+  - add `BingooEdgeSelfHeal` (K5, LOCAL SERVICE) and `BingooEdgeSelfHealHelper` (SYSTEM, PowerShell only);
   - run `sc failure BingooEdgeMySQL` with restart actions.
 - **Wizard update mode:**
   - rewrites the durability lines in `my.ini`, then restarts MySQL once;
