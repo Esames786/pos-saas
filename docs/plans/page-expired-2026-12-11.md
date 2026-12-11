@@ -46,3 +46,14 @@ No new screen, route, table, permission or Master switch; all tenants and Master
 ## After deploy
 
 Watch `POST /login` 419s in the nginx log for a few days: the second-press kind should become 302 → `/dashboard`.
+
+## Deployment record (11 Dec 2026)
+
+- **`4d18eb94`** deployed 18:19 UTC (23:19 PKT): roles snapshot before/after "no role lost anything", smoke 13 × clean,
+  "Nothing to migrate". Live: demo login page carries the one-press guard; a stale-token login comes back to the login
+  page with the message and the email; the order page carries the retry. **But** the restaurant's own domain still
+  answered "CSRF token mismatch." (route `website.domain.checkout` not handled).
+- **`753c240b`** deployed 18:25 UTC (23:25 PKT) with that fix: snapshot OK, smoke 13 × clean, nothing to migrate. Live
+  stale-token checkout (no retry sent, so no order) on kashifbeefkhatribiryani.pk, kashiffood.com and
+  khatribiryani.bingoopos.com/order: all three answer 419 with the new message and a token.
+- Nothing else touched: no data, switch or tenant setting changed.
