@@ -23,6 +23,9 @@ class PageExpiredMySqlTest extends MySqlTenantTestCase
     use ParsesInlineScripts;
     use TenantFixtures;
 
+    /** The restaurant's own website domain (kind "website"): its checkout route has its own name. */
+    private const SITE = 'pagexp-site.test';
+
     private string $host;
 
     protected function setUp(): void
@@ -50,7 +53,7 @@ class PageExpiredMySqlTest extends MySqlTenantTestCase
     {
         try {
             $m = DB::connection('master');
-            $m->table('tenant_domains')->where('domain', $this->host)->delete();
+            $m->table('tenant_domains')->whereIn('domain', [$this->host, self::SITE])->delete();
             $m->table('tenant_databases')->where('db_database', $this->tenantDb)->delete();
             $m->table('tenants')->where('tenant_code', 'pagexp')->delete();
         } catch (\Throwable) {
@@ -117,12 +120,15 @@ class PageExpiredMySqlTest extends MySqlTenantTestCase
         // (b) The browser lost its cookie (the 11 Dec customer: five 419s, 13 minutes after opening the page): the 419
         // starts a new session, hands its token and cookie, and the second try passes.
         $this->sendsTheSameOrderAgainWithTheTokenItGets(null);
+
+        // (c) The restaurant's own domain — where that customer was, and nearly every real order comes from.
+        $this->sendsTheSameOrderAgainWithTheTokenItGets(null, self::SITE);
     }
 
-    private function sendsTheSameOrderAgainWithTheTokenItGets(?string $cookie): void
+    private function sendsTheSameOrderAgainWithTheTokenItGets(?string $cookie, ?string $host = null): void
     {
-        $stale = $this->carry($cookie)->withCredentials()->withHeaders(['X-CSRF-TOKEN' => 'stale-token'])
-            ->postJson($this->url('/order/checkout'), ['type' => 'delivery']);
+        $stale = $this->carry($cookie, $host)->withCredentials()->withHeaders(['X-CSRF-TOKEN' => 'stale-token'])
+            ->postJson($this->url('/order/checkout', $host), ['type' => 'delivery']);
 
         $stale->assertStatus(419);
         $fresh = (string) $stale->json('token');
@@ -131,8 +137,8 @@ class PageExpiredMySqlTest extends MySqlTenantTestCase
 
         // The page sends the same order again with that token: the security check lets it through (this test tenant has
         // no website module, so the order itself is then refused with 404 — the point is that it is no longer 419).
-        $again = $this->carry($this->sessionCookie($stale) ?? $cookie)->withCredentials()->withHeaders(['X-CSRF-TOKEN' => $fresh])
-            ->postJson($this->url('/order/checkout'), ['type' => 'delivery']);
+        $again = $this->carry($this->sessionCookie($stale) ?? $cookie, $host)->withCredentials()->withHeaders(['X-CSRF-TOKEN' => $fresh])
+            ->postJson($this->url('/order/checkout', $host), ['type' => 'delivery']);
 
         $this->assertNotSame(419, $again->getStatusCode(), 'The fresh token must pass the security check.');
         $again->assertNotFound();
@@ -152,7 +158,7 @@ class PageExpiredMySqlTest extends MySqlTenantTestCase
         return $res->getCookie(config('session.cookie'))?->getValue();
     }
 
-    private function carry(?string $sessionId): static
+    private function carry(?string $sessionId, ?string $host = null): static
     {
         // Every request a fresh process, as in production: the test app would otherwise keep the previous request's
         // session data (and its token) in memory and the signed-in user in the guard, so an expired page would "match".
@@ -162,7 +168,7 @@ class PageExpiredMySqlTest extends MySqlTenantTestCase
         $this->app->forgetInstance('session.store');
         $this->app['auth']->forgetGuards();
 
-        return $this->withServerVariables(['HTTP_HOST' => $this->host])->withCookie(config('session.cookie'), (string) $sessionId);
+        return $this->withServerVariables(['HTTP_HOST' => $host ?? $this->host])->withCookie(config('session.cookie'), (string) $sessionId);
     }
 
     private function credentials(string $token): array
@@ -170,16 +176,16 @@ class PageExpiredMySqlTest extends MySqlTenantTestCase
         return ['_token' => $token, 'email' => 'owner@pagexp.test', 'password' => 'correct-horse'];
     }
 
-    private function url(string $path): string
+    private function url(string $path, ?string $host = null): string
     {
-        return 'http://'.$this->host.$path;
+        return 'http://'.($host ?? $this->host).$path;
     }
 
     private function seedTenantAndOwner(): void
     {
         DB::setDefaultConnection(config('tenancy.master_connection', 'master'));
         $master = DB::connection('master');
-        $master->table('tenant_domains')->where('domain', $this->host)->delete();
+        $master->table('tenant_domains')->whereIn('domain', [$this->host, self::SITE])->delete();
         $master->table('tenant_databases')->where('db_database', $this->tenantDb)->delete();
         $master->table('tenants')->where('tenant_code', 'pagexp')->delete();
 
@@ -199,6 +205,10 @@ class PageExpiredMySqlTest extends MySqlTenantTestCase
         ]);
         $master->table('tenant_domains')->insert([
             'tenant_id' => $tenantId, 'domain' => $this->host, 'is_primary' => 1, 'status' => 'active',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $master->table('tenant_domains')->insert([
+            'tenant_id' => $tenantId, 'domain' => self::SITE, 'kind' => 'website', 'is_primary' => 0, 'status' => 'active',
             'created_at' => now(), 'updated_at' => now(),
         ]);
 
