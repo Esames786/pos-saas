@@ -111,7 +111,7 @@
                         <tr>
                             <td class="fw-semibold">{{ $row['name'] }}</td>
                             <td><span class="badge bg-secondary-subtle text-secondary">{{ ucfirst($row['lifecycle'] ?? 'inactive') }}</span></td>
-                            <td>
+                            <td class="text-break" style="white-space: normal; min-width: 260px;">
                                 @if($row['device'])
                                     <div class="small">
                                         <div class="fw-semibold">{{ $row['device']->device_name ?: 'Edge device' }}</div>
@@ -188,7 +188,7 @@
                                     <div class="text-info small edge-setup-live">Setup code active — expires {{ optional($row['setup_expires'])->diffForHumans() }}</div>
                                 @endif
                             </td>
-                            <td class="text-end">
+                            <td class="text-end" style="white-space: normal; width: 360px; min-width: 300px; max-width: 380px;">{{-- the actions column never pushes the table wider than the screen --}}
                                 <div class="d-flex flex-wrap justify-content-end gap-1">
                                 @if($row['device'])
                                     @if(empty($securityOnly))
