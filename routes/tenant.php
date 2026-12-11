@@ -212,6 +212,17 @@ Route::domain('{subdomain}.'.config('tenancy.tenant_base_domain'))
                 // ON, the entitlement + rollout.
                 Route::post('/settings/offline-edge/branches/{branch}/auto-takeover', [OfflineEdgeController::class, 'autoTakeover'])
                     ->middleware('throttle:10,1')->name('tenant.offline-edge.auto-takeover');
+                // EDGE 0.9.1 (K2, owner 10 Dec 2026) — Detach / Re-attach a branch's Branch Server: OWNER-ONLY security controls
+                // (permission == route name, granted to the Owner role only), reachable without entitlement so a dead Branch
+                // Server can always be detached. Audited; CSRF; confirm (and a typed DETACH while it is selling offline).
+                Route::post('/settings/offline-edge/branches/{branch}/detach', [OfflineEdgeController::class, 'detach'])
+                    ->middleware('throttle:10,1')->name('tenant.offline-edge.detach');
+                Route::post('/settings/offline-edge/branches/{branch}/reattach', [OfflineEdgeController::class, 'reattach'])
+                    ->middleware('throttle:10,1')->name('tenant.offline-edge.reattach');
+                // EDGE 0.9.1 (W8) — the branch's "Alert email" for Branch Server problems: OWNER-ONLY (its own route permission,
+                // granted to the Owner role only, AND the Detach permission in the controller — the same gate as Detach).
+                Route::post('/settings/offline-edge/branches/{branch}/alert-email', [OfflineEdgeController::class, 'alertEmail'])
+                    ->middleware('throttle:10,1')->name('tenant.offline-edge.alert-email');
             });
 
             // EDGE 0.9 (owner, 21 Nov 2026) — the two "Install Offline Counter" downloads are gated IN THE CONTROLLER by the ONE

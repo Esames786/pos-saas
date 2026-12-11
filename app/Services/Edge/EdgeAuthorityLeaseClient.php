@@ -15,6 +15,10 @@ use RuntimeException;
  * W-F VERSION REPORTING — every heartbeat also carries an optional, informational `build` block (what this appliance
  * runs and can consume). It never influences the lease: an old Cloud ignores the unknown key, a new Cloud records it
  * only when it changed. Building it can never fail a beat — when the facts are unavailable the block is null.
+ *
+ * 0.9.1 SELF-HEAL (K1) — an optional `health` block {db, can_take_over, reason, since, heal} rides beside seq/edge_state/build
+ * when the sender has one (the heartbeat loop always does). It is added ONLY when present, so a beat without it is byte-for-byte
+ * the 0.9.0 body; a Cloud without the K1 change ignores the key, a K1 Cloud drops an invalid block and never refuses the beat.
  */
 class EdgeAuthorityLeaseClient
 {
@@ -22,9 +26,13 @@ class EdgeAuthorityLeaseClient
     {
     }
 
-    public function heartbeat(int $seq, string $edgeState, ?array $build = null): array
+    public function heartbeat(int $seq, string $edgeState, ?array $build = null, ?array $health = null): array
     {
-        return $this->post((string) config('edge.authority.heartbeat_url'), $this->heartbeatPayload($seq, $edgeState, $build));
+        // 0.9.1 W1: a beat is a few hundred bytes — its own, shorter bounds (never longer than the sync transport's), so one slow
+        // Cloud answer can never stretch the 20 s heartbeat clock past the lease.
+        return $this->post((string) config('edge.authority.heartbeat_url'), $this->heartbeatPayload($seq, $edgeState, $build, $health),
+            min((int) config('edge.sync.connect_timeout', 10), max(1, (int) config('edge.authority.heartbeat_connect_timeout', 5))),
+            min((int) config('edge.sync.timeout', 20), max(2, (int) config('edge.authority.heartbeat_timeout', 10))));
     }
 
     public function handback(int $outboxPending, int $failedPermanent): array
@@ -32,10 +40,15 @@ class EdgeAuthorityLeaseClient
         return $this->post((string) config('edge.authority.handback_url'), ['outbox_pending' => $outboxPending, 'failed_permanent' => $failedPermanent]);
     }
 
-    /** The exact heartbeat request body (seq + edge_state are the lease contract; `build` is informational). */
-    public function heartbeatPayload(int $seq, string $edgeState, ?array $build = null): array
+    /** The exact heartbeat request body (seq + edge_state are the lease contract; `build` and `health` are informational). */
+    public function heartbeatPayload(int $seq, string $edgeState, ?array $build = null, ?array $health = null): array
     {
-        return ['seq' => $seq, 'edge_state' => $edgeState, 'build' => $build];
+        $body = ['seq' => $seq, 'edge_state' => $edgeState, 'build' => $build];
+        if ($health !== null) {
+            $body['health'] = $health;
+        }
+
+        return $body;
     }
 
     /**
@@ -95,7 +108,7 @@ class EdgeAuthorityLeaseClient
         return $value === '' ? null : mb_substr($value, 0, $max);
     }
 
-    private function post(string $url, array $body): array
+    private function post(string $url, array $body, ?int $connectTimeout = null, ?int $timeout = null): array
     {
         if ($url === '') {
             throw new RuntimeException('AUTHORITY_URL_MISSING');
@@ -106,8 +119,8 @@ class EdgeAuthorityLeaseClient
                     'Authorization' => 'Bearer ' . (string) config('edge.sync.device_secret'),
                     'Accept' => 'application/json',
                 ])
-                ->connectTimeout((int) config('edge.sync.connect_timeout', 10))
-                ->timeout((int) config('edge.sync.timeout', 20))
+                ->connectTimeout(max(1, $connectTimeout ?? (int) config('edge.sync.connect_timeout', 10)))
+                ->timeout(max(1, $timeout ?? (int) config('edge.sync.timeout', 20)))
                 ->post($url, $body);
         } catch (\Throwable $e) {
             throw new RuntimeException('AUTHORITY_UNREACHABLE: ' . $e->getMessage(), 0, $e);

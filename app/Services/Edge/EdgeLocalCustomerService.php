@@ -85,6 +85,8 @@ class EdgeLocalCustomerService
             if ($address !== '') {
                 $this->storeAddressOnce($customer, $address);
             }
+            // EDGE 0.9.1 K6: a customer / address born at the till is journaled outside MySQL after this commit.
+            app(\App\Services\Edge\SelfHeal\EdgeJournal::class)->recordCustomer((int) $customer->id);
 
             return [$customer->fresh(), $reused];
         });
@@ -100,7 +102,11 @@ class EdgeLocalCustomerService
                 $customer->addresses()->update(['is_default' => false]);
             }
 
-            return $this->storeAddressOnce($customer, $address, $label, $makeDefault);
+            $row = $this->storeAddressOnce($customer, $address, $label, $makeDefault);
+            // EDGE 0.9.1 K6: journal the till's own customer/address rows after this commit.
+            app(\App\Services\Edge\SelfHeal\EdgeJournal::class)->recordCustomer((int) $customer->id);
+
+            return $row;
         });
     }
 

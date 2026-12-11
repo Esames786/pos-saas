@@ -7,6 +7,9 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * OFFLINE EDGE — the Cloud-side per-branch mutation lease (P0 single-writer authority).
  * Timestamps are the CLOUD clock; the appliance never compares them with its own.
+ *
+ * EDGE 0.9.1 (K1 + K2): + what the Branch Server last said about its own database (edge_health / _reason / _at) and the
+ * Owner's Detach (detached_at / detached_by_user_id / detach_reason). While detached, the branch is never fenced.
  */
 class EdgeBranchAuthorityLease extends Model
 {
@@ -21,6 +24,11 @@ class EdgeBranchAuthorityLease extends Model
     public const EDGE_LOCAL_ACTIVE = 'local_active';
     public const EDGE_HANDING_BACK = 'handing_back';
 
+    /** K1 — the stored health (the appliance's `down` and `corrupt` are both `sick`). */
+    public const HEALTH_OK = 'ok';
+    public const HEALTH_SICK = 'sick';
+    public const HEALTH_HEALING = 'healing';
+
     protected $guarded = [];
 
     protected $casts = [
@@ -31,6 +39,9 @@ class EdgeBranchAuthorityLease extends Model
         'expires_at' => 'datetime',
         'fenced_at' => 'datetime',
         'released_at' => 'datetime',
+        'edge_health_at' => 'datetime',
+        'detached_at' => 'datetime',
+        'detached_by_user_id' => 'integer',
     ];
 
     public function isReleased(): bool
@@ -41,5 +52,11 @@ class EdgeBranchAuthorityLease extends Model
     public function isExpired(): bool
     {
         return $this->expires_at === null || $this->expires_at->lte(now());
+    }
+
+    /** K2 — the Owner detached this branch from its Branch Server (the Cloud is never fenced while this holds). */
+    public function isDetached(): bool
+    {
+        return $this->detached_at !== null;
     }
 }

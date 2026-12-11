@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Edge;
 use App\Http\Controllers\Controller;
 use App\Services\Edge\EdgeBranchContext;
 use App\Services\Edge\EdgeLocalAuthService;
+use App\Services\Edge\SelfHeal\EdgeLocalRepairNotice;
 use Illuminate\Http\Request;
 use Throwable;
 
@@ -22,8 +23,13 @@ class EdgeLocalAuthController extends Controller
     ) {
     }
 
-    public function showLogin()
+    public function showLogin(Request $request)
     {
+        // 0.9.1 self-heal: no login form while the local database is being rebuilt - the same card says so (state file only)
+        $repair = EdgeLocalRepairNotice::fromStateFile();
+        if ($repair->healRunning()) {
+            return $repair->toResponse($request);
+        }
         if (auth('tenant')->check()) {
             return redirect($this->landingUrl(auth('tenant')->user()));
         }
@@ -48,9 +54,17 @@ class EdgeLocalAuthController extends Controller
             'credential' => ['required', 'string', 'max:255'],
         ]);
 
+        $repair = EdgeLocalRepairNotice::fromStateFile();
+        if ($repair->healRunning()) {
+            return $repair->toResponse($request);
+        }
         try {
             $user = $this->auth->verifyForLogin($data['employee_code'], $data['credential'], $request->ip());
         } catch (Throwable $e) {
+            if ($repair->covers($e)) {
+                return $repair->toResponse($request);   // the database is down: the repair notice, never a raw SQL message
+            }
+
             return back()->withErrors(['login' => $e->getMessage()])->withInput($request->only('employee_code'));
         }
 

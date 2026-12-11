@@ -99,6 +99,7 @@ class EdgePackageBuilder
         'app/scripts/edge/Backup-EdgeAppliance.ps1',
         'app/scripts/edge/Restore-EdgeAppliance.ps1',
         'app/scripts/edge/Get-EdgeHealth.ps1',
+        'app/scripts/edge/selfheal/Invoke-EdgeSelfHealHelper.ps1',   // 0.9.1: the SYSTEM self-heal helper (Register installs it)
         'app/scripts/edge/appliance/edge-launcher.php',
         'app/scripts/edge/appliance/appliance.env.template',
         'app/scripts/edge/appliance/mime.types',
@@ -247,6 +248,8 @@ class EdgePackageBuilder
                 'built_at' => now()->toIso8601String(),
                 'min_php' => (string) config('edge.min_php'),
                 'min_db' => (string) config('edge.min_db'),
+                // 0.9.1: an appliance below this version needs the attended setup (elevated steps); the auto-updater refuses to apply
+                'attended_install_below' => (string) config('edge.auto_update.attended_install_below', ''),
                 'components' => $components,
                 'boundary_audit' => $audit,
                 'layout_checks' => $layout['checks'],

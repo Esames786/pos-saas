@@ -6,6 +6,7 @@ use App\Services\Edge\EdgeAuthorityTick;
 use App\Services\Edge\EdgeBranchContext;
 use App\Services\Edge\EdgeLocalAuthorityWorkerSupervisor;
 use App\Services\Edge\EdgeLocalDbReadiness;
+use App\Services\Edge\EdgeOfflineSwitchService;
 use App\Services\Edge\EdgeWorkerDatabaseLoss;
 use App\Services\Edge\EdgeWorkerSlotPolicy;
 use App\Support\EdgeLocalDatabase;
@@ -29,6 +30,11 @@ use Throwable;
  * (F-1b: the 30 Oct LAB outage left this worker down for hours — now it waits with the same budget and continues),
  * process-identity-aware slot acquisition (F-G10). Authority semantics are untouched: this only decides which PROCESS
  * runs the ticking loop and whether it survives a DB blip.
+ *
+ * 0.9.1 SELF-HEAL: the heartbeat is owned by edge:local:heartbeat-loop when that loop is alive (the tick only observes it);
+ * the tick has a time budget (edge.authority.tick_budget_seconds); the tick completes a pending Switch to Offline (K8 — the
+ * one supervised authority change it performs, because a person asked for it); the worker sleeps on a fixed clock and wakes
+ * at once for a new switch request or the end of a switch countdown.
  */
 class EdgeLocalAuthorityWorkerCommand extends Command
 {
@@ -41,7 +47,7 @@ class EdgeLocalAuthorityWorkerCommand extends Command
 
     protected $description = 'Branch Server: supervised authority heartbeat + connection state machine + warm-standby freshness worker (one instance)';
 
-    public function handle(EdgeAuthorityTick $tick, EdgeBranchContext $context, EdgeLocalAuthorityWorkerSupervisor $supervisor, EdgeLocalDbReadiness $readiness): int
+    public function handle(EdgeAuthorityTick $tick, EdgeBranchContext $context, EdgeLocalAuthorityWorkerSupervisor $supervisor, EdgeLocalDbReadiness $readiness, EdgeOfflineSwitchService $switch): int
     {
         if (! EdgeRuntime::isBranchServer()) {
             $this->error('edge:local:authority-worker only runs on a Branch Server (APP_ROLE=branch_server).');
@@ -101,6 +107,7 @@ class EdgeLocalAuthorityWorkerCommand extends Command
                     continue;
                 }
                 $ticks++;
+                $tickStarted = microtime(true);
                 try {
                     $r = $tick->run('authority-worker:' . substr($workerUuid, 0, 8));
                     $outcome = ($r['heartbeat']['ok'] ? 'ack' : 'miss') . ' ' . $r['state']['state'] . ' ' . json_encode($r['work']);
@@ -126,7 +133,7 @@ class EdgeLocalAuthorityWorkerCommand extends Command
                 if ($this->option('once') || ($maxTicks !== null && $ticks >= $maxTicks)) {
                     break;
                 }
-                sleep($interval);
+                $this->sleepUntilNextTick($tickStarted + $interval, $switch);
             } while (true);
         } catch (Throwable $e) {
             $graceful = false;
@@ -148,6 +155,51 @@ class EdgeLocalAuthorityWorkerCommand extends Command
         $this->info("authority-worker {$workerUuid} stopped after {$ticks} tick(s).");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * 0.9.1: a fixed clock (interval minus the tick's own time, at least 1 s) instead of a flat sleep after a slow tick, in
+     * 1 s slices that wake the worker AT ONCE when a person presses Switch to Offline (a new pending switch in the state file)
+     * or when a running switch countdown reaches its end — the switch never waits a whole interval for the worker. Reading
+     * the state file is a tiny local read; it never needs the database.
+     */
+    private function sleepUntilNextTick(float $until, EdgeOfflineSwitchService $switch): void
+    {
+        $until = max($until, microtime(true) + 1.0);
+        $seen = $this->switchMarker($switch);
+        while (($left = $until - microtime(true)) > 0) {
+            usleep((int) (min(1.0, $left) * 1_000_000));
+            $now = $this->switchMarker($switch);
+            if ($now === null) {
+                continue;
+            }
+            if ($now['id'] !== ($seen['id'] ?? null)) {
+                return; // a new Switch to Offline was pressed
+            }
+            if ($now['due'] !== null && ($seen['due'] ?? null) !== null && $seen['due'] > $seen['at'] && microtime(true) >= $now['due']) {
+                return; // the countdown that was still running when this sleep began has just ended
+            }
+        }
+    }
+
+    /** @return array{id:?string, due:?float, at:float}|null */
+    private function switchMarker(EdgeOfflineSwitchService $switch): ?array
+    {
+        try {
+            $p = $switch->pending();
+        } catch (Throwable) {
+            return null;
+        }
+        if ($p === null) {
+            return null;
+        }
+        $due = null;
+        if (! empty($p['deadline_at'])) {
+            $ts = strtotime((string) $p['deadline_at']);
+            $due = $ts !== false ? (float) $ts : null;
+        }
+
+        return ['id' => isset($p['id']) ? (string) $p['id'] : null, 'due' => $due, 'at' => microtime(true)];
     }
 
     private function requestStopAndWait(EdgeLocalAuthorityWorkerSupervisor $supervisor): int

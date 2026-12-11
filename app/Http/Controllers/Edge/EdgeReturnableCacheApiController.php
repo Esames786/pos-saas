@@ -14,6 +14,8 @@ use Illuminate\Http\Request;
 /**
  * OFFLINE EDGE — F1 (Cloud side): the branch's returnable-sale projection for the authenticated device (its own branch,
  * never another). Pulled by the appliance's standby worker when the advertised returnable watermark moved.
+ * EDGE 0.9.1 (K4): optional body `since` = the cursor of the appliance's last package → only what changed (see
+ * EdgeReturnableSaleProjectionService::packageSince).
  */
 class EdgeReturnableCacheApiController extends Controller
 {
@@ -35,7 +37,12 @@ class EdgeReturnableCacheApiController extends Controller
             if (! $branch) {
                 return response()->json(['status' => 'refused', 'failure_code' => 'BRANCH_UNKNOWN'], 409);
             }
-            $package = $this->projection->package($branch);
+            // EDGE 0.9.1 (K4): a request carrying `since` (any value, null included) speaks the delta protocol — the answer
+            // adds mode / cursor / removed / population_count. Without the key: the 0.9.0 package, byte for byte.
+            $since = $request->input('since');
+            $package = $request->exists('since')
+                ? $this->projection->packageSince($branch, is_string($since) ? $since : null)
+                : $this->projection->package($branch);
         } finally {
             $this->tenancy->deactivate();
         }

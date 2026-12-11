@@ -5,27 +5,39 @@ namespace App\Http\Controllers\Edge;
 use App\Http\Controllers\Controller;
 use App\Services\Edge\EdgeAuthorityService;
 use App\Services\Edge\EdgeHandbackOrchestrator;
+use App\Services\Edge\EdgeOfflineSwitchService;
+use App\Services\Edge\SelfHeal\EdgeLocalRepairNotice;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
- * KHATRI OWNER CONTROL (21 Nov 2026) — the two supervised authority actions as buttons on the EXISTING operator status page
- * (`edge.health`, /edge/local/pos/health), over the EXISTING engine paths and nothing else:
+ * OWNER CONTROL (21 Nov 2026) — the two supervised authority actions as buttons on the EXISTING operator status page
+ * (`edge.health`, /edge/local/pos/health):
  *
- *   Switch to Offline  → EdgeAuthorityService::takeOver(confirmed: true, by, acceptStale: FALSE, reason: null)
- *   Return to Online   → EdgeHandbackOrchestrator::run(by)   (the same orchestrated handback the CLI uses)
+ *   Switch to Offline  → 0.9.1 K8: EdgeOfflineSwitchService::request(by) — RECORDS the switch in state/authority.json and returns
+ *                        at once; the authority worker completes it (cooperative hand-over while the Cloud answers, otherwise a
+ *                        countdown to the lease lapse, after a self-heal when the local DB is unhealthy). The page polls
+ *                        switchStatus() and shows switching / countdown mm:ss / "Branch Server theek ho raha hai…" / done / the ONE
+ *                        remaining human action. A person presses ONCE; nobody presses again.
+ *   Return to Online   → EdgeHandbackOrchestrator::run(by) (the same orchestrated handback the CLI uses); while a switch is still
+ *                        pending (not committed) it withdraws that switch instead.
  *
- * Every refusal the engine makes (Cloud lease still valid / gates blocked / standby not fresh / sync not clean / Cloud did not
- * acknowledge) is shown verbatim as the blocker — never bypassed. There is NO stale override on this surface (the CLI keeps
- * `--accept-stale --reason` as the supervised recovery tool), NO automatic failover, and NO Artisan execution over HTTP.
+ * The safe-moment rule is never bypassed (the worker commits only at the Cloud's cooperative holder=edge acknowledgement or at the
+ * lapse on this clock); standby freshness is a recorded warning on the switch (W5). There is NO stale override on this surface
+ * (the CLI keeps `--accept-stale --reason`), NO automatic failover (auto-takeover stays a separate, default-OFF setting), and NO
+ * Artisan execution over HTTP.
  *
  * Guards: edge.auth + edge.branch (enrolled local session on the bound branch) → explicit action permission
  * (PERMISSION, replicated from the Cloud role grants) → CSRF (web group) → explicit `confirm=yes` field (the page asks in the
  * browser first) → one appliance-wide lock (concurrent clicks: the second is told to wait) → idempotent (already Offline /
- * already Online returns a notice, not a second transition) → audited (user id, employee code, IP, action, outcome).
+ * already switching / already Online returns a notice, not a second transition) → audited (user id, employee code, IP, action,
+ * outcome, switch id).
  */
 class EdgeLocalAuthorityControlController extends Controller
 {
@@ -41,20 +53,37 @@ class EdgeLocalAuthorityControlController extends Controller
     public function __construct(
         private readonly EdgeAuthorityService $authority,
         private readonly EdgeHandbackOrchestrator $handback,
+        private readonly EdgeOfflineSwitchService $switch,
     ) {
     }
 
-    public function switchOffline(Request $request): RedirectResponse
+    public function switchOffline(Request $request): RedirectResponse|JsonResponse|Response
     {
         return $this->act($request, self::ACTION_SWITCH_OFFLINE);
     }
 
-    public function returnOnline(Request $request): RedirectResponse
+    public function returnOnline(Request $request): RedirectResponse|JsonResponse|Response
     {
         return $this->act($request, self::ACTION_RETURN_ONLINE);
     }
 
-    private function act(Request $request, string $action): RedirectResponse
+    /**
+     * 0.9.1 K8 — the live status of a Switch to Offline (polled by the status page every few seconds). Non-secret: state, phase,
+     * message, countdown, the one human action, warnings, DB health class. Never cached.
+     */
+    public function switchStatus(): JsonResponse
+    {
+        try {
+            $status = $this->switch->status();
+        } catch (Throwable $e) {
+            $status = ['state' => null, 'switch' => null, 'healing' => true, 'error' => 'status unavailable',
+                'message' => EdgeOfflineSwitchService::MESSAGE_HEALING, 'generated_at' => now()->toIso8601String()];
+        }
+
+        return response()->json($status)->header('Cache-Control', 'no-store, max-age=0');
+    }
+
+    private function act(Request $request, string $action): RedirectResponse|JsonResponse|Response
     {
         $user = auth('tenant')->user();
         abort_unless($user !== null && $user->can(self::PERMISSION), 403,
@@ -77,18 +106,20 @@ class EdgeLocalAuthorityControlController extends Controller
                 if ($this->authority->state() === EdgeAuthorityService::LOCAL_ACTIVE) {
                     return $this->finish($request, $action, $user, true, 'This Branch Server is already OFFLINE (Local Mode active) — nothing changed.', 'already');
                 }
-                // The engine validates everything: Branch Server only, lease mode provisioned, Cloud lease lapsed
-                // (AUTHORITY_TAKEOVER_SAFE), every readiness gate, standby freshness. No stale override from here.
-                $r = $this->authority->takeOver(true, $by, false, null);
-                $msg = ! empty($r['already'])
-                    ? 'This Branch Server is already OFFLINE (Local Mode active) — nothing changed.'
-                    : 'OFFLINE — Local Mode is active: this Branch Server now sells for the branch. Cashiers use the BINGOO Offline POS.';
+                // K8: record the request and return at once — the authority worker completes it (and the page shows how).
+                $r = $this->switch->request($by, $user->id !== null ? (int) $user->id : null);
 
-                return $this->finish($request, $action, $user, true, $msg, 'ok');
+                return $this->finish($request, $action, $user, (bool) $r['ok'], (string) $r['message'], (string) $r['outcome'], $r['switch']['id'] ?? null);
             }
 
             $state = $this->authority->state();
             if (! in_array($state, [EdgeAuthorityService::LOCAL_ACTIVE, EdgeAuthorityService::HANDING_BACK], true)) {
+                // Still standby: a Switch to Offline that has not committed yet is withdrawn (the Cloud keeps selling).
+                $c = $this->switch->cancel($by);
+                if ($c['outcome'] === 'cancelled' || $c['outcome'] === 'completing') {
+                    return $this->finish($request, $action, $user, (bool) $c['ok'], (string) $c['message'], 'switch_' . $c['outcome']);
+                }
+
                 return $this->finish($request, $action, $user, true, 'The Cloud already sells for this branch (ONLINE) — nothing to return.', 'already');
             }
             // The orchestrated handback: assesses connectivity, Cloud fence, sync cleanliness, reservations; fences the
@@ -109,15 +140,20 @@ class EdgeLocalAuthorityControlController extends Controller
 
             return $this->finish($request, $action, $user, true, 'ONLINE — authority handed back to the Cloud. Cashiers go back to the BINGOO Online POS and open a new shift there.', 'ok');
         } catch (RuntimeException $e) {
-            // The engine's own refusal, verbatim (e.g. "Local Mode cannot start — failing gates: AUTHORITY_TAKEOVER_SAFE",
-            // "Handback refused — sync is not clean (pending 3, needs attention 0)").
+            // 0.9.1 self-heal: a QueryException IS a RuntimeException - a database that went down (or is being rebuilt) is the
+            // plain repair notice, never "refused: SQLSTATE[...]". A switch recorded before is kept and finishes after the heal.
+            $repair = EdgeLocalRepairNotice::fromStateFile();
+            if ($repair->covers($e)) {
+                return $repair->toResponse($request);
+            }
+            // The engine's own refusal, verbatim (e.g. "Handback refused — sync is not clean (pending 3, needs attention 0)").
             return $this->finish($request, $action, $user, false, ($action === self::ACTION_SWITCH_OFFLINE ? 'Switch to Offline refused: ' : 'Return to Online refused: ') . $e->getMessage(), 'refused');
         } finally {
             $lock->release();
         }
     }
 
-    private function finish(Request $request, string $action, $user, bool $ok, string $message, string $outcome): RedirectResponse
+    private function finish(Request $request, string $action, $user, bool $ok, string $message, string $outcome, ?string $switchId = null): RedirectResponse|JsonResponse
     {
         Log::info('[edge-authority-control]', [
             'action' => $action,
@@ -127,14 +163,21 @@ class EdgeLocalAuthorityControlController extends Controller
             'employee_code' => $user->employee_code ?? null,
             'ip' => $request->ip(),
             'message' => $message,
+            'switch_id' => $switchId,
         ]);
 
-        return redirect()->to('/edge/local/pos/health')->with('authority_control', [
+        $payload = [
             'ok' => $ok,
             'action' => $action,
             'outcome' => $outcome,
             'message' => $message,
+            'switch_id' => $switchId,
             'at' => now()->toIso8601String(),
-        ]);
+        ];
+        if ($request->expectsJson()) {
+            return response()->json($payload, $ok ? 200 : 422);
+        }
+
+        return redirect()->to('/edge/local/pos/health')->with('authority_control', $payload);
     }
 }

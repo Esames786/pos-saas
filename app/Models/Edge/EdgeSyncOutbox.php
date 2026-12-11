@@ -69,6 +69,12 @@ class EdgeSyncOutbox extends Model
 
     protected static function booted(): void
     {
+        // EDGE 0.9.1 K6: every outbox row (sale, return, supplier finance, purchase return — all go through create()) is
+        // journaled outside MySQL AFTER its transaction commits. Never throws into the writer.
+        static::created(function (self $row) {
+            app(\App\Services\Edge\SelfHeal\EdgeJournal::class)->recordOutboxInsert($row);
+        });
+
         static::updating(function (self $row) {
             foreach (self::IMMUTABLE_FIELDS as $field) {
                 if ($row->isDirty($field)) {
