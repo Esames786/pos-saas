@@ -78,28 +78,32 @@ function Restore-EdgeServices {
     }
 }
 # Right before the new runtime's services start: cooperative stop (the worker records a graceful stop), then the task itself.
-# The heartbeat loop (file-based, no lease rows) is simply stopped; the new runtime's Start/Register starts it again.
+# The heartbeat loop (file-based, no lease rows) is stopped LAST, after the authority worker's graceful stop (which can take
+# up to ~35 s), so the Cloud keeps hearing it until the very moment the new runtime's Register/Start takes over - and that
+# Register starts the lease writers before anything else (a live branch, 11 Dec 2026: 146 s of silence of the 150 s allowed).
 function Stop-EdgeAuthorityWorker {
     if ($NoServices) { return }
-    if ($heartbeatTask) { Stop-ScheduledTask -TaskName $heartbeatTask -ErrorAction SilentlyContinue }
-    if (-not $authorityTask) { return }
-    $eap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $null = & $php $launcher edge:local:authority-worker --stop 2>&1
-        if ($LASTEXITCODE -ne 0) { Write-Warning 'Authority worker did not confirm a graceful stop - its task is stopped instead.' }
-    } catch {
-        Write-Warning ('Cooperative authority stop failed (the task is stopped anyway): ' + $_.Exception.Message)
-    } finally {
-        $ErrorActionPreference = $eap
+    if ($authorityTask) {
+        $eap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $null = & $php $launcher edge:local:authority-worker --stop 2>&1
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'Authority worker did not confirm a graceful stop - its task is stopped instead.' }
+        } catch {
+            Write-Warning ('Cooperative authority stop failed (the task is stopped anyway): ' + $_.Exception.Message)
+        } finally {
+            $ErrorActionPreference = $eap
+        }
+        Stop-ScheduledTask -TaskName $authorityTask -ErrorAction SilentlyContinue
+        $deadline = (Get-Date).AddSeconds(30)
+        do {
+            $st = Get-ScheduledTask -TaskName $authorityTask -ErrorAction SilentlyContinue
+            if (-not $st -or $st.State -ne 'Running') { break }
+            Start-Sleep -Milliseconds 500
+        } while ((Get-Date) -lt $deadline)
     }
-    Stop-ScheduledTask -TaskName $authorityTask -ErrorAction SilentlyContinue
-    $deadline = (Get-Date).AddSeconds(30)
-    do {
-        $st = Get-ScheduledTask -TaskName $authorityTask -ErrorAction SilentlyContinue
-        if (-not $st -or $st.State -ne 'Running') { break }
-        Start-Sleep -Milliseconds 500
-    } while ((Get-Date) -lt $deadline)
+    # LAST: the heartbeat loop
+    if ($heartbeatTask) { Stop-ScheduledTask -TaskName $heartbeatTask -ErrorAction SilentlyContinue }
 }
 
 # 1. verify the new package

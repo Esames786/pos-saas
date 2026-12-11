@@ -44,13 +44,14 @@ use Illuminate\Support\Facades\DB;
  */
 class EdgeReturnableSaleProjectionService
 {
-    public const RETURNABLE_STATUSES = ['paid', 'partially_returned'];
+    public const RETURNABLE_STATUSES = EdgeReturnableSaleCacheService::RETURNABLE_STATUSES;
 
     /** Additive package generation: 2 = recent-orders population + presentation fields (18 Oct 2026). */
     public const PACKAGE_GENERATION = 2;
 
-    public const MODE_FULL = 'full';
-    public const MODE_DELTA = 'delta';
+    /** The appliance owns the mode names (this Cloud-only class is not in the Branch Server package). */
+    public const MODE_FULL = EdgeReturnableSaleCacheService::MODE_FULL;
+    public const MODE_DELTA = EdgeReturnableSaleCacheService::MODE_DELTA;
 
     /** Cursor wire format version (prefix of the opaque string). */
     private const CURSOR_PREFIX = 'rc1';

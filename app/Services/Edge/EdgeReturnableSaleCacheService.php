@@ -37,6 +37,18 @@ class EdgeReturnableSaleCacheService
 {
     public const SHADOW_STATUS = 'cloud_mirror';
 
+    /**
+     * The package modes (contract K4). They live HERE, on the appliance side: EdgeReturnableSaleProjectionService is a
+     * Cloud-only class that the Branch Server package physically leaves out (config edge.artifact.exclude), so reading
+     * its constant on the appliance failed every apply with an autoload include error (a live branch, 11 Dec 2026: the copy
+     * was never saved and the full ~12 MB package was pulled again every tick). The Cloud projection points at these.
+     */
+    public const MODE_FULL = 'full';
+    public const MODE_DELTA = 'delta';
+
+    /** What a return may touch (the Cloud projection points here too — same reason as the modes above). */
+    public const RETURNABLE_STATUSES = ['paid', 'partially_returned'];
+
     /** Columns compared as numbers (DECIMAL reads back as "700.00"); everything else compares as text / NULL. */
     private const NUMERIC = [
         'grand_total', 'delivery_charge_amount', 'discount_amount', 'quantity', 'unit_price', 'tax_amount', 'line_total',
@@ -45,6 +57,12 @@ class EdgeReturnableSaleCacheService
 
     public function __construct(private readonly EdgeBranchContext $context)
     {
+    }
+
+    /** A package's mode: `delta` only when the Cloud says so; anything else (a 0.9.0 Cloud sends no `mode`) is full. */
+    public static function packageMode(array $package): string
+    {
+        return ($package['mode'] ?? null) === self::MODE_DELTA ? self::MODE_DELTA : self::MODE_FULL;
     }
 
     /** Apply a Cloud package atomically. Returns counts. */
@@ -56,9 +74,7 @@ class EdgeReturnableSaleCacheService
             throw new RuntimeException('RETURNABLE_CACHE_WRONG_BRANCH: the package is not for this branch.');
         }
         $asOf = isset($package['as_of']) ? Carbon::parse($package['as_of']) : now();
-        $mode = ($package['mode'] ?? null) === EdgeReturnableSaleProjectionService::MODE_DELTA
-            ? EdgeReturnableSaleProjectionService::MODE_DELTA
-            : EdgeReturnableSaleProjectionService::MODE_FULL;
+        $mode = self::packageMode($package);
         $stats = ['sales' => 0, 'skipped_local' => 0, 'mirrored_returns' => 0, 'mode' => $mode,
             'inserted' => 0, 'updated' => 0, 'unchanged' => 0, 'pruned' => 0, 'prune_kept' => 0];
 
@@ -107,7 +123,7 @@ class EdgeReturnableSaleCacheService
             }
 
             // PRUNE what left the population: a delta names it; a full package IS the population.
-            $leaving = $mode === EdgeReturnableSaleProjectionService::MODE_DELTA
+            $leaving = $mode === self::MODE_DELTA
                 ? array_map('intval', array_values((array) ($package['removed'] ?? [])))
                 : array_values(array_filter(
                     $conn->table('edge_returnable_sales')->pluck('cloud_sales_order_id')->map(fn ($v) => (int) $v)->all(),
@@ -167,13 +183,13 @@ class EdgeReturnableSaleCacheService
     public static function scopeReturnable($query, string $table = 'sales_orders')
     {
         return $query->where(function ($w) use ($table) {
-            $w->whereIn("{$table}.status", EdgeReturnableSaleProjectionService::RETURNABLE_STATUSES)
+            $w->whereIn("{$table}.status", self::RETURNABLE_STATUSES)
                 ->orWhere(function ($shadow) use ($table) {
                     $shadow->where("{$table}.status", self::SHADOW_STATUS)
                         ->whereExists(function ($exists) use ($table) {
                             $exists->selectRaw('1')->from('edge_returnable_sales as rs')
                                 ->whereColumn('rs.local_sales_order_id', "{$table}.id")
-                                ->whereIn('rs.cloud_status', EdgeReturnableSaleProjectionService::RETURNABLE_STATUSES);
+                                ->whereIn('rs.cloud_status', self::RETURNABLE_STATUSES);
                         });
                 });
         });

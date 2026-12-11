@@ -79,10 +79,17 @@ function New-EdgeTrigger($task) {
     $trigger = New-ScheduledTaskTrigger -AtStartup
     if ($task.kind -eq 'periodic' -and $task.repeat_minutes) {
         # [TimeSpan]::MaxValue serialises to P99999999DT23H59M59S, rejected by Windows 10 Task Scheduler (found at Khatri 21 Nov 2026)
-        $repeat = (New-ScheduledTaskTrigger -Once -At (Get-Date) `
-            -RepetitionInterval (New-TimeSpan -Minutes ([int]$task.repeat_minutes)) `
+        $interval = New-TimeSpan -Minutes ([int]$task.repeat_minutes)
+        $repeat = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval $interval `
             -RepetitionDuration (New-TimeSpan -Days 3650)).Repetition
         $trigger.Repetition = $repeat
+        # An at-startup trigger starts repeating only after the NEXT boot: after an install or update without a restart a
+        # periodic task ran once (Start) and then never again (a live branch, 11 Dec 2026: the 2-minute self-check, the sync
+        # sender, the hourly backup and the update check all stopped at the update). A second, time trigger starts the
+        # repetition one minute from now; the boot trigger keeps it going after every restart. IgnoreNew = never two at once.
+        $fromNow = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval $interval `
+            -RepetitionDuration (New-TimeSpan -Days 3650)
+        return @($trigger, $fromNow)
     }
     return $trigger
 }
@@ -309,7 +316,16 @@ function Grant-EdgeTaskControl($name) {
 switch ($Action) {
     'Register' {
         Write-Host "Registering Bingoo Edge services from $PlanFile (principal: $(if ($CurrentUser) { 'current user' } else { $ServiceAccount }), non-elevated)"
-        foreach ($t in $tasks) { Register-EdgeTask $t.name $t.executable $t.arguments $t.working_directory $t }
+        # The Cloud lease writers FIRST, registered and started before anything slow (the other tasks, the SYSTEM helper, the
+        # MySQL folder permissions): the update stops the old heartbeat right before this Register, and at a live branch (11 Dec 2026,
+        # 0.9.0 -> 0.9.1 in trading hours) the Cloud heard nothing for 146 s of the 150 s it allows. Starting one that already
+        # runs is a no-op (IgnoreNew + the worker's own singleton).
+        $leaseWriters = @($tasks | Where-Object { @('edge:local:heartbeat-loop', 'edge:local:authority-worker') -contains [string]$_.artisan_command })
+        foreach ($t in $leaseWriters) { Register-EdgeTask $t.name $t.executable $t.arguments $t.working_directory $t; Start-ScheduledTask -TaskName $t.name }
+        foreach ($t in $tasks) {
+            if (@($leaseWriters | Where-Object { [string]$_.name -eq [string]$t.name }).Count -gt 0) { continue }
+            Register-EdgeTask $t.name $t.executable $t.arguments $t.working_directory $t
+        }
         if ($gatewayEnabled) {
             if (-not (Test-Path ([string]$gateway.working_directory))) { New-Item -ItemType Directory -Path $gateway.working_directory -Force | Out-Null }
             Register-EdgeTask $gateway.name $gateway.executable $gateway.arguments $gateway.working_directory $gateway
