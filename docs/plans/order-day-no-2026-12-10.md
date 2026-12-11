@@ -71,3 +71,26 @@ on the first order of the day. A new day is "row's number_day ≠ today → 1".
 1. Back up Khatri's three layout rows (receipt, kot, reminder) to the laptop.
 2. Set `show_day_no = 1` on Khatri's rows only.
 3. Live proof: the next real Khatri KOT + bill carry the same DI-/TA- number. The other tenants' slips are unchanged.
+
+## Deployment record (12 Dec 2026, ~01:57 PKT, after Khatri closed)
+
+- Owner's word: "khatri close hai ab tum bahlay kot wala kam tested hai to live kardo".
+- Branch merged with production first (2a0dcc0c: E10-HEAL Cloud side + PAGE-EXPIRED-1). Conflicts only in the Edge
+  migration manifest (both entries kept, count 241 → 242), its test, and the system map (rebuilt from a clean DB:
+  251 tables / 441 FKs / 264 links / 765 screens, +order_day_counters only).
+- Tests on the merged branch: Feature/Edge 281 green (1 skipped), Unit/Edge 294 green, MySQL 193 green (1 skipped):
+  both order-number files, Edge migration gate + upgrade, every MySQL test the E10 / PAGE-EXPIRED work touched,
+  website storefront.
+- Live: merge `7fc1eba6`, origin == HEAD, `deploy.sh` exit 0, tenants ok=13. Migration on 13/13 tenants
+  (counters seeded per branch × 4 types; no order numbered, every switch OFF).
+- Permissions: no role lost anything, no user lost a role. Smoke 13/13 tb_diff=0, neg_on_disallowed=0,
+  department_negative=0. Log errors 32 → 32 (the old KK `jobs` table error, nothing new).
+- Khatri switch ON: layout rows #1 KOT, #2 receipt, #3 reminder (branch 1) show_day_no 0 → 1, 20:57:37 UTC.
+  Backup of the three rows on the laptop (sha256 3cb7f998…c31c9f). No other tenant row is ON.
+- Live proof (inside a tenant transaction that was rolled back; counters and the order unchanged after):
+  allocate at 01:58 PKT → DI-1 for business day 11 Dec (before 06:00 counts as the night before).
+  Khatri order HS-20261211192915-874 printed through production code with DI-1: KOT gains exactly one line
+  ("DI-1" under DINE IN), bill gains exactly one line ("Order No: DI-1" above Receipt); nothing else moved.
+- Edge: the Branch Server's last call was 01:29 PKT (the whole shop went offline at closing, print agent too —
+  before the deploy). The layout rows it will refresh do not name show_day_no (bootstrap list unchanged).
+- Open: check Khatri's first real KOT + bill of 12 Dec (expected DI-1 / TA-1 from the first order after opening).
