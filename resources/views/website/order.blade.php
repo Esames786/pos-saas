@@ -1406,12 +1406,21 @@ label.f span.req::after { content:" *"; color:var(--brand); }
       payment: 'cash',
       lines: S.cart.map(function (l) { return { option: l.option, qty: l.qty, addons: l.addons.map(function (a) { return a.id; }), note: l.note || null }; })
     };
+    var tokenTag = document.querySelector('meta[name=csrf-token]');
+    var sendOrder = function (retried) {
     fetch(D.endpoints.checkout, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': tokenTag.content },
       body: JSON.stringify(body)
-    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
       .then(function (res) {
+        // PAGE-EXPIRED-1: the page's security token went stale (page open long, or the browser lost its cookie). The
+        // server hands a fresh one: send the SAME order once more (same key = one order). Twice stale → ask to refresh.
+        if (res.status === 419) {
+          if (res.j && res.j.token) { tokenTag.content = res.j.token; }
+          if (!retried && res.j && res.j.token) { sendOrder(true); return; }
+          res.j = { message: 'This page was open for a long time. Please refresh the page (your cart is kept) and place the order again.' };
+        }
         if (res.ok) {
           S.last = { lines: S.cart.slice(0, 30), at: Date.now() };
           S.cart = []; S.pendingKey = null; S.lastOrder = res.j.status_url; save();
@@ -1427,6 +1436,8 @@ label.f span.req::after { content:" *"; color:var(--brand); }
         box.hidden = false; box.textContent = 'No connection. Please check your internet and try again — you will not be charged twice.';
         btn.disabled = false; btn.textContent = 'Place order · ' + money(subtotal() + fee()) + ' · Cash';
       });
+    };
+    sendOrder(false);
   }
   function uuid() {
     if (window.crypto && crypto.randomUUID) { return crypto.randomUUID(); }
