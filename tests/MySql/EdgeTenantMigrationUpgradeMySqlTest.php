@@ -641,6 +641,31 @@ class EdgeTenantMigrationUpgradeMySqlTest extends MySqlTenantTestCase
             });
     }
 
+    /** ORDER-DAY-NO-1 (10 Dec 2026): two order columns + index, the seeded counter table and the layout switch — carried. */
+    public function test_order_day_numbers_upgrade_an_older_appliance(): void
+    {
+        $this->proveUpgrade('2026_12_10_000001_add_order_day_numbers', EdgeTenantMigrationManifest::EDGE_SCHEMA_SAFE,
+            function ($conn, $schema) {
+                $schema->dropIfExists('order_day_counters');
+                if ($schema->hasIndex('sales_orders', 'sales_orders_day_no_index')) {
+                    $schema->table('sales_orders', fn (Blueprint $t) => $t->dropIndex('sales_orders_day_no_index'));
+                }
+                $this->dropColumns('sales_orders', ['day_no', 'day_no_date']);
+                $this->dropColumns('receipt_layout_settings', ['show_day_no']);
+            },
+            function ($conn, $schema) {
+                foreach (['day_no', 'day_no_date'] as $column) {
+                    $this->assertTrue($schema->hasColumn('sales_orders', $column), "{$column} carried");
+                }
+                $this->assertTrue($schema->hasIndex('sales_orders', 'sales_orders_day_no_index'));
+                $this->assertTrue($schema->hasColumn('receipt_layout_settings', 'show_day_no'));
+                $this->assertSame('0', (string) $conn->selectOne("SELECT column_default AS d FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'receipt_layout_settings' AND column_name = 'show_day_no'")->d, 'OFF unless a branch switches it on');
+                $this->assertNull($conn->table('sales_orders')->where('id', $this->paidId)->value('day_no'), 'an existing sale gets no number');
+                $this->assertSame((int) $conn->table('branches')->count() * 4, (int) $conn->table('order_day_counters')->count(), 'one counter per branch and order type, seeded');
+                $this->assertSame(0, (int) $conn->table('order_day_counters')->where('last_no', '>', 0)->count(), 'the upgrade hands out no number');
+            });
+    }
+
     /** PURCHASE-EDIT-1 (1/3) + SUPPLIER-LEDGER-DAILY-1 (canonical f0019787 / 0d07db90): entry_date + its index, carried. */
     public function test_supplier_ledger_entry_date_upgrades_an_older_appliance(): void
     {

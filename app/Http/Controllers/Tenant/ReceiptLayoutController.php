@@ -59,6 +59,7 @@ class ReceiptLayoutController extends Controller
             'show_order_note'        => ['nullable', 'boolean'],
             'show_deal_as_heading'   => ['nullable', 'boolean'],
             'show_cancel_cross'      => ['nullable', 'boolean'],
+            'show_day_no'            => ['nullable', 'boolean'],
             'header_text'            => ['nullable', 'string', 'max:500'],
             'footer_text'            => ['nullable', 'string', 'max:500'],
             'font_size'              => ['required', 'integer', 'min:8', 'max:24'],
@@ -87,7 +88,7 @@ class ReceiptLayoutController extends Controller
             $updateData['logo_path'] = $logoPath;
         }
 
-        // RECEIPT-CUSTOMER-SIZE-1 / KOT-CANCEL-CROSS-1 — a blank size box or an unticked newer switch is
+        // RECEIPT-CUSTOMER-SIZE-1 / KOT-CANCEL-CROSS-1 / ORDER-DAY-NO-1 — a blank size box or an unticked newer switch is
         // written only when it clears a saved value. Every save posts the boxes of the OTHER documents
         // blank (and the switches unticked), so without this each save would name the newer columns —
         // and a save in the deploy's pull → migrate second would fail outright. An unset key leaves the
@@ -95,7 +96,7 @@ class ReceiptLayoutController extends Controller
         // (Blank arrives as null through the web middleware, as '' when the controller is called directly.)
         $saved = null;
         $savedRead = false;
-        foreach (['customer_font_size', 'order_type_font_size', 'table_font_size', 'show_cancel_cross'] as $column) {
+        foreach (['customer_font_size', 'order_type_font_size', 'table_font_size', 'show_cancel_cross', 'show_day_no'] as $column) {
             if (! array_key_exists($column, $updateData) || ! in_array($updateData[$column], [null, '', false], true)) {
                 continue;
             }
@@ -107,7 +108,7 @@ class ReceiptLayoutController extends Controller
             if (empty($saved?->{$column})) {
                 unset($updateData[$column]);
             } else {
-                $updateData[$column] = $column === 'show_cancel_cross' ? false : null;
+                $updateData[$column] = in_array($column, ['show_cancel_cross', 'show_day_no'], true) ? false : null;
             }
         }
 
@@ -212,6 +213,12 @@ class ReceiptLayoutController extends Controller
             }
         }
 
+        // ORDER-DAY-NO-1: an order made before this change has no number of the day — with the switch on, the preview
+        // shows a sample one (in memory only, never saved), or ticking it would change nothing on screen.
+        if (($layout->show_day_no ?? false) && blank($salesOrder->day_no ?? null)) {
+            $salesOrder->day_no = (\App\Services\Sales\OrderDayNumberService::PREFIXES[(string) ($salesOrder->order_type ?? '')] ?? 'DI') . '-129';
+        }
+
         $view = match ($base->document_type) {
             'kot' => 'tenant.printing.documents.kot',
             'reminder' => 'tenant.printing.documents.reminder',
@@ -256,6 +263,7 @@ class ReceiptLayoutController extends Controller
             'revision' => 2,
             'copy_no' => 1,
             'sale_no' => $salesOrder->sale_no,
+            'day_no' => $salesOrder->day_no ?? null,
             'order_type' => $salesOrder->order_type,
             'table' => $salesOrder->restaurantTable?->table_no,
             'waiter' => $salesOrder->restaurantWaiter?->name,

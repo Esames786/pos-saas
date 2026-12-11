@@ -70,6 +70,8 @@
     @unless($isCorrection)<div class="center">REVISION {{ $revision }}</div>@endunless
     @if(!empty($reminder['is_reprint']))<div class="center"><strong>DUPLICATE {{ max((int) ($reminder['copy_no'] ?? 1), 1) }}</strong></div>@endif
     <div class="heading center">** {{ strtoupper(str_replace('_', ' ', $reminder['order_type'] ?? 'sale')) }} **</div>
+    {{-- ORDER-DAY-NO-1: the order number of the day, big, as on the KOT (the job's own snapshot). --}}
+    @if((bool) ($layout->show_day_no ?? false) && trim((string) ($reminder['day_no'] ?? '')) !== '')<div class="center" style="font-size:2em;font-weight:800;line-height:1.15">{{ trim((string) $reminder['day_no']) }}</div>@endif
     @if($layout->show_order_no ?? true)<div class="center">{{ $reminder['sale_no'] ?? '' }}</div>@endif
     <div class="rule"></div>
     @if(($layout->show_table_info ?? true) && !empty($reminder['table']))<div>TABLE: {{ $reminder['table'] }}</div>@endif

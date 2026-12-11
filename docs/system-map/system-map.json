@@ -1,8 +1,17 @@
 {
-    "built_at": "2026-12-11T18:24:23+00:00",
+    "built_at": "2026-12-11T20:25:37+00:00",
     "prod_branch": "feat/14d-2-plan-upgrade-requests",
     "prod_branch_head": "39c25370",
     "work": [
+        {
+            "path": "D:/laragon2/www/pos-saas-dayno",
+            "branch": "feat/order-day-no-20261210",
+            "head": "f037cd5a",
+            "behind_prod": 0,
+            "ahead_of_prod": 9,
+            "last_commit": "2026-12-12\u00b7Merge production (2a0dcc0c: E10-HEAL Cloud side + PAGE-EXPIRED-1) into ORDER-DAY-NO-1",
+            "uncommitted_files": 0
+        },
         {
             "path": "D:/laragon2/www/pos-saas",
             "branch": "feat/14d-2-plan-upgrade-requests",
@@ -14,12 +23,12 @@
         },
         {
             "path": "D:/laragon2/www/pos-saas-e10-heal",
-            "branch": "feat/edge-self-heal-20261210",
-            "head": "fdba31a9",
-            "behind_prod": 1,
+            "branch": "fix/edge-deals-menu-copy",
+            "head": "39c25370",
+            "behind_prod": 0,
             "ahead_of_prod": 0,
-            "last_commit": "2026-12-11\u00b7docs(edge): Cloud deploy runbook brought to 11 Dec evening (base 87a82479, 0.9.2 fixes, pilot already on 0.9.1)",
-            "uncommitted_files": 0
+            "last_commit": "2026-12-11\u00b7Merge E10-HEAL: Branch Server self-heal, Cloud side (health heartbeat, Detach/Re-attach, status line, email alert, returnable delta)",
+            "uncommitted_files": 5
         },
         {
             "path": "D:/laragon2/www/pos-saas-e10-s1",
@@ -51,19 +60,10 @@
         {
             "path": "D:/laragon2/www/pos-saas-pageexpired",
             "branch": "feat/page-expired-1-20261211",
-            "head": "41ec0a0e",
+            "head": "7f90c973",
             "behind_prod": 0,
-            "ahead_of_prod": 1,
-            "last_commit": "2026-12-11\u00b7PAGE-EXPIRED-1: a second press on Sign In opens the dashboard; website checkout retries with a fresh token",
-            "uncommitted_files": 3
-        },
-        {
-            "path": "D:/laragon2/www/pos-saas-dayno",
-            "branch": "feat/order-day-no-20261210",
-            "head": "8dae43a7",
-            "behind_prod": 44,
-            "ahead_of_prod": 2,
-            "last_commit": "2026-12-10\u00b7docs(system-map): rebuild on ORDER-DAY-NO-1 (+order_day_counters: 251/441/263/762)",
+            "ahead_of_prod": 3,
+            "last_commit": "2026-12-11\u00b7Deployment record: PAGE-EXPIRED-1 live (753c240b) \u2014 perms/smoke unchanged, own-domain checkout answers with a fresh token",
             "uncommitted_files": 0
         },
         {
@@ -456,140 +456,140 @@
     ],
     "plans": [
         {
+            "file": "docs/plans/edge-0.9.1-cloud-deploy-2026-12-11.md",
+            "title": "Edge 0.9.1 \u2014 Cloud deploy runbook (prepared 11 Dec 2026, NOT authorized)",
+            "modified": "2026-12-11"
+        },
+        {
+            "file": "docs/plans/edge-branch-server-self-heal-2026-12-10.md",
+            "title": "Branch Server that heals itself, and a Switch to Offline that always works (10 Dec 2026)",
+            "modified": "2026-12-11"
+        },
+        {
+            "file": "docs/plans/page-expired-2026-12-11.md",
+            "title": "PAGE-EXPIRED-1: a stale security token is never a dead end (11 Dec 2026)",
+            "modified": "2026-12-11"
+        },
+        {
             "file": "docs/plans/bill-date-filter-2026-11-10.md",
             "title": "BILL-DATE-FILTER-1 \u2014 Supplier Invoices list: From / To + Today / Yesterday (10 Nov 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/bill-preview-wrong-print-2026-09-14.md",
             "title": "BILL-PREVIEW-WRONG-PRINT-1 \u2014 table ka bill preview hota hai, magar chhapta koi aur order hai",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/billing-date-keep-2026-10-31.md",
             "title": "BILLING-DATE-KEEP-1 \u2014 paying an invoice never pulls the subscription end date back (31 Oct 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/cash-book-report-2026-10-10.md",
             "title": "CASH-BOOK-REPORT-1 \u2014 Cash Book report: kitna aaya, kitna gaya, kis cash/bank me, tareekh-war",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/category-parent-guard-2026-10-21.md",
             "title": "CATEGORY-PARENT-GUARD-1 \u2014 a category can never sit inside its own sub-category (21 Oct 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/catering-product-model-fix-2026-08-15.md",
             "title": "Catering product model \u2014 what is wrong, and the work to fix it",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/catering-restore-in-place-2026-10-31.md",
             "title": "CATERING-RESTORE-IN-PLACE-1 \u2014 Restore dabane par wohi purani quotation wapas aaye (31 Oct 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/catering-send-language-2026-11-11.md",
             "title": "CATERING-SEND-LANGUAGE-1 \u2014 \"Send to network\" chuni hui zubaan me chhape (11 Nov 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/catering-simplify-2026-10-27.md",
             "title": "CATERING-SIMPLIFY-1 \u2014 one place to price and edit a catering dish (27 Oct 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/catering-venue-totals-2026-11-27.md",
             "title": "VENUE-LIMIT-200-1 + CATERING-TOTALS-ORDER-1 \u2014 longer venue, Total before Discount (27 Nov 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/chart-seeder-keep-names-2026-11-09.md",
             "title": "CHART-SEEDER-KEEP-NAMES-1 \u2014 a deploy no longer renames a tenant's built-in accounts (9 Nov 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/cloud-onboarding-billing-email-2026-08-14.md",
             "title": "Cloud Self-Signup, Billing, Payment & Email \u2014 Research + Plan",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/commercial-rate-picker-2026-10-26.md",
             "title": "Commercial rate material picker (COMMERCIAL-RATE-PICKER-1) \u2014 26 Oct 2026",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/cost-block-clarity-2026-11-05.md",
             "title": "COST-BLOCK-CLARITY-1 \u2014 a clearer cost-block area on the dish form (5 Nov 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/dashboard-cards-when-used-2026-11-02.md",
             "title": "DASHBOARD-CARDS-WHEN-USED-1 \u2014 Tax and Expiry cards only where they mean something; how the 1% bills (2 Nov 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/dashboard-cash-returns-2026-12-05.md",
             "title": "DASHBOARD-CASH-RETURNS-1 \u2014 Cash / Card tiles and Top 5 keep a partly returned bill (5 Dec 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/dashboard-operating-business-date-2026-09-06.md",
             "title": "Dashboard ka \"Aaj\" \u2014 khuli shift ka business date",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/dashboard-seven-day-population-2026-09-02.md",
             "title": "Two order counts on one dashboard \u2014 research",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/deal-split-report-2026-11-08.md",
             "title": "DEAL-SPLIT-REPORT-1 \u2014 a deal's money shown under the items inside it (8 Nov 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/deals-as-their-own-report-heads-2026-09-02.md",
             "title": "Deals belong under their own heads \u2014 research",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/edge-0.8.3-release-contents-2026-11-16.md",
             "title": "Edge 0.8.3 \u2014 release contents (preparation only, 16 Nov 2026)",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         },
         {
             "file": "docs/plans/edge-0.9-auto-takeover-and-counter-self-service-2026-11-21.md",
             "title": "Edge 0.9 \u2014 lead decisions: optional Automatic Offline Takeover + self-service Offline Counter (21 Nov 2026)",
-            "modified": "2026-12-11"
-        },
-        {
-            "file": "docs/plans/edge-0.9-continuity-design.md",
-            "title": "Edge 0.9 \u2014 shift / order continuity (stream A): design note and financial invariants",
-            "modified": "2026-12-11"
-        },
-        {
-            "file": "docs/plans/edge-0.9-impact-map-2026-11-21.md",
-            "title": "Edge 0.9 \u2014 impact map, stream ownership and cross-stream contracts (Checkpoint 1, 21 Nov 2026)",
-            "modified": "2026-12-11"
-        },
-        {
-            "file": "docs/plans/edge-0.9-production-cloud-plan-2026-11-23.md",
-            "title": "Edge 0.9: production Cloud delta (5 master + 1 tenant migrations). PLAN FOR OWNER APPROVAL",
-            "modified": "2026-12-11"
+            "modified": "2026-12-10"
         }
     ],
-    "git": "41ec0a0e",
+    "git": "f037cd5a",
     "source": {
-        "tenant_db": "pos_test_tenant_pgx",
-        "master_db": "pos_test_master_pgx"
+        "tenant_db": "pos_test_tenant_dayno_map",
+        "master_db": "pos_test_master_dayno"
     },
     "counts": {
-        "tables": 250,
+        "tables": 251,
         "foreign_keys": 441,
-        "inferred_links": 263,
+        "inferred_links": 264,
         "screens": 765
     },
     "tables": [
@@ -1616,6 +1616,10 @@
                 },
                 {
                     "table": "material_requisitions",
+                    "col": "branch_id"
+                },
+                {
+                    "table": "order_day_counters",
                     "col": "branch_id"
                 },
                 {
@@ -20228,6 +20232,109 @@
             "used_by_count": 0
         },
         {
+            "name": "order_day_counters",
+            "side": "tenant",
+            "columns": [
+                "id bigint unsigned",
+                "branch_id bigint unsigned",
+                "order_type varchar(20)",
+                "number_day date",
+                "last_no int unsigned",
+                "created_at timestamp",
+                "updated_at timestamp"
+            ],
+            "fk_out": [],
+            "inferred_out": [
+                {
+                    "col": "branch_id",
+                    "table": "branches"
+                }
+            ],
+            "domain": "Sales & POS",
+            "fk_in": [],
+            "inferred_in": [],
+            "models": [],
+            "used_by": [
+                {
+                    "route": "tenant.pos.store",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.pos.printing.retry",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.sales-orders.index",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.sales-orders.create",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.sales-orders.store",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.sales-orders.show",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.sales-orders.rider.update",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.sales-orders.cancel",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.held-sales.index",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.held-sales.create",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.held-sales.store",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.held-sales.cancel",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.held-sales.reattach-table",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.api.pos.held-sales",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.api.pos.table-sessions",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.api.pos.table-sessions.open-orders",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.printing.layouts.index",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.printing.layouts.store",
+                    "why": "via OrderDayNumberService"
+                },
+                {
+                    "route": "tenant.printing.layouts.preview",
+                    "why": "via OrderDayNumberService"
+                }
+            ],
+            "used_by_count": 19
+        },
+        {
             "name": "password_reset_tokens",
             "side": "tenant",
             "columns": [
@@ -28006,6 +28113,7 @@
                 "show_order_note tinyint(1)",
                 "show_deal_as_heading tinyint(1)",
                 "show_cancel_cross tinyint(1)",
+                "show_day_no tinyint(1)",
                 "is_active tinyint(1)",
                 "created_at timestamp",
                 "updated_at timestamp",
@@ -31908,7 +32016,9 @@
                 "edge_operational_stock_posted tinyint(1)",
                 "web_order_key char(36)",
                 "web_token varchar(64)",
-                "web_meta json"
+                "web_meta json",
+                "day_no varchar(12)",
+                "day_no_date date"
             ],
             "fk_out": [
                 {
@@ -53874,6 +53984,7 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
+                "order_day_counters",
                 "units"
             ]
         },
@@ -53914,6 +54025,7 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
+                "order_day_counters",
                 "units"
             ]
         },
@@ -54101,6 +54213,7 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
+                "order_day_counters",
                 "units"
             ]
         },
@@ -54141,6 +54254,7 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
+                "order_day_counters",
                 "units"
             ]
         },
@@ -54181,6 +54295,7 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
+                "order_day_counters",
                 "units"
             ]
         },
@@ -54221,6 +54336,7 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
+                "order_day_counters",
                 "units"
             ]
         },
@@ -54261,6 +54377,7 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
+                "order_day_counters",
                 "units"
             ]
         },
@@ -54301,6 +54418,7 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
+                "order_day_counters",
                 "units"
             ]
         },
@@ -55025,7 +55143,8 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units"
+                "units",
+                "order_day_counters"
             ]
         },
         {
@@ -55054,7 +55173,8 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units"
+                "units",
+                "order_day_counters"
             ]
         },
         {
@@ -55083,7 +55203,8 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units"
+                "units",
+                "order_day_counters"
             ]
         },
         {
@@ -55112,7 +55233,8 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units"
+                "units",
+                "order_day_counters"
             ]
         },
         {
@@ -55141,7 +55263,8 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units"
+                "units",
+                "order_day_counters"
             ]
         },
         {
@@ -55170,7 +55293,8 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units"
+                "units",
+                "order_day_counters"
             ]
         },
         {
@@ -55199,7 +55323,8 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units"
+                "units",
+                "order_day_counters"
             ]
         },
         {
@@ -55534,7 +55659,8 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units"
+                "units",
+                "order_day_counters"
             ]
         },
         {
@@ -56003,7 +56129,8 @@
                 "branches",
                 "receipt_layout_settings",
                 "sales_orders",
-                "combos"
+                "combos",
+                "order_day_counters"
             ]
         },
         {
@@ -56016,7 +56143,8 @@
                 "branches",
                 "receipt_layout_settings",
                 "sales_orders",
-                "combos"
+                "combos",
+                "order_day_counters"
             ]
         },
         {
@@ -56029,7 +56157,8 @@
                 "branches",
                 "receipt_layout_settings",
                 "sales_orders",
-                "combos"
+                "combos",
+                "order_day_counters"
             ]
         },
         {
