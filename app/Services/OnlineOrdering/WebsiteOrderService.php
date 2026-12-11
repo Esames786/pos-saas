@@ -190,7 +190,9 @@ class WebsiteOrderService
                     'payment' => 'cash',
                     'payment_method_id' => PaymentMethod::where('method_type', 'cash')->where('is_active', true)->orderByDesc('is_cash_drawer')->orderBy('id')->value('id'),
                 ],
-            ]);
+            ]
+                // ORDER-DAY-NO-1: a website order counts in its own type — delivery DL-…, pick-up TA-….
+                + app(\App\Services\Sales\OrderDayNumberService::class)->allocate((int) $branch->id, $orderType));
 
             $headers = [];
             foreach ($lines as $l) {

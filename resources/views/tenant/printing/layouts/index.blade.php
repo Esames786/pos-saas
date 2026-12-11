@@ -292,14 +292,14 @@ function syncLayoutOptions(form, docType) {
                   'show_tax_number', 'show_cashier_name', 'show_customer_name', 'show_table_info',
                   'show_order_no', 'show_item_codes', 'show_payment_breakdown',
                   'show_bingoo_branding', 'show_delivery_details', 'show_vehicle_number',
-                  'show_order_type', 'show_column_dividers', 'show_bill_barcode'],
+                  'show_order_type', 'show_column_dividers', 'show_bill_barcode', 'show_day_no'],
         kot:      ['show_branch_name', 'show_cashier_name', 'show_table_info', 'show_order_no',
                   'show_bingoo_branding', 'show_vehicle_number', 'show_column_dividers',
                   'show_category_header', 'show_bill_barcode', 'show_order_note', 'show_deal_as_heading',
-                  'show_cancel_cross'],
+                  'show_cancel_cross', 'show_day_no'],
         reminder: ['show_cashier_name', 'show_customer_name', 'show_table_info', 'show_order_no',
                   'show_order_time', 'show_updated_time', 'show_print_time', 'show_bingoo_branding',
-                  'show_column_dividers'],
+                  'show_column_dividers', 'show_day_no'],
     };
     const fields = supported[docType] || supported.receipt;
     form.querySelectorAll('[data-layout-field]').forEach(function (wrapper) {

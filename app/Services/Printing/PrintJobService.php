@@ -1041,6 +1041,7 @@ class PrintJobService
             'is_reprint' => false,
             'printer_id' => (int) $printer->id,
             'sale_no' => $sale->sale_no,
+            'day_no' => $sale->day_no, // ORDER-DAY-NO-1 (printed only when the layout switch below is on)
             'order_type' => $sale->order_type,
             'table' => $sale->restaurantTable?->table_no,
             'waiter' => $sale->restaurantWaiter?->name,
@@ -1068,6 +1069,7 @@ class PrintJobService
                 'show_customer_name' => (bool) ($layout?->show_customer_name ?? false),
                 'show_table_info' => (bool) ($layout?->show_table_info ?? true),
                 'show_bingoo_branding' => (bool) ($layout?->show_bingoo_branding ?? false),
+                'show_day_no' => (bool) ($layout?->show_day_no ?? false),
             ],
             'lines' => $lines,
             'cancelled_lines' => $cancelled,

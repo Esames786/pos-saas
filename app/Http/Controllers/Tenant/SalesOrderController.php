@@ -527,7 +527,10 @@ class SalesOrderController extends Controller
                         'status'              => 'draft',
                         'sale_date'           => now(),
                         'created_by_user_id'  => auth('tenant')->id(),
-                    ]));
+                    ],
+                        // ORDER-DAY-NO-1: the order number of the day (DI-129), given once here; a recalled order keeps its own.
+                        app(\App\Services\Sales\OrderDayNumberService::class)->allocate((int) $saleFields['branch_id'], $saleFields['order_type'])
+                    ));
                 }
 
                 // BUG-003 FIX: increment promo usage atomically with a guard so

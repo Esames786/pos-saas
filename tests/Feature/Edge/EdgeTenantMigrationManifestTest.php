@@ -209,7 +209,10 @@ class EdgeTenantMigrationManifestTest extends TestCase
         // KOT-CANCEL-CROSS-1 (28 Nov 2026): + add_kot_cancel_cross_and_line_sizes (EDGE_SCHEMA_SAFE — carried, not yet in the bootstrap list).
         // EDGE 0.9.1 self-heal K1/K2 (10 Dec 2026): + add_health_and_detach_to_edge_branch_authority_leases (CLOUD_ONLY — the appliance learns "detached" from the heartbeat response).
         // EDGE 0.9.1 W8 (10 Dec 2026): + add_edge_alert_state_and_branch_alert_emails (CLOUD_ONLY — the email alert is a Cloud command).
-        $this->assertSame(241, array_sum($counts), 'tree (173) + canonical pending (33) + post-99e9365 (6) + 025728d8 (3) + 59787ff6 exception (1) + H1 (1) + rehearsal chunks 1–8 (10) + chunks 9–11 (10) + Edge 0.9 auto-takeover (1) + KOT-CANCEL-CROSS-1 (1) + Edge 0.9.1 lease health/detach (1) + Edge 0.9.1 alert (1)');
+        $this->assertSame(242, array_sum($counts), 'tree (173) + canonical pending (33) + post-99e9365 (6) + 025728d8 (3) + 59787ff6 exception (1) + H1 (1) + rehearsal chunks 1–8 (10) + chunks 9–11 (10) + Edge 0.9 auto-takeover (1) + KOT-CANCEL-CROSS-1 (1) + Edge 0.9.1 lease health/detach (1) + Edge 0.9.1 alert (1) + ORDER-DAY-NO-1 (1)');
+        // ORDER-DAY-NO-1 (10 Dec 2026): + add_order_day_numbers (EDGE_SCHEMA_SAFE — carried; the appliance gives no number and is not sent the switch).
+        $this->assertSame(EdgeTenantMigrationManifest::EDGE_SCHEMA_SAFE, $m->classification('2026_12_10_000001_add_order_day_numbers'),
+            'carried by the appliance; the bootstrap column list must not name show_day_no until every paired appliance has it');
         $this->assertSame(EdgeTenantMigrationManifest::EDGE_SCHEMA_SAFE, $m->classification('2026_11_28_000001_add_kot_cancel_cross_and_line_sizes'),
             'carried by the appliance; the bootstrap column list must not name these columns until every paired appliance has them');
         $this->assertSame(34, $counts[EdgeTenantMigrationManifest::CLOUD_ONLY]);

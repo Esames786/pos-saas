@@ -68,6 +68,8 @@ class OnlineOrderingStorefrontMySqlTest extends MySqlTenantTestCase
         $html = $res->getContent();
         $this->assertStringContainsString('Store Test Foods', $html);
         $this->assertInlineScriptsParse($html, 'order page', 'renderMenu');
+        // PAGE-EXPIRED-1: a stale token on checkout is answered with a fresh one and the same order goes once more.
+        $this->assertStringContainsString('sendOrder(true)', $html);
 
         $payload = $this->payload($html);
         $this->assertSame(['Biryani'], array_column($payload['menu'], 'name'));

@@ -771,7 +771,10 @@ class HeldSaleController extends Controller
                 // Dine-in inherits the session's waiter; Quick Sale carries its own (posted) waiter.
                 'restaurant_waiter_id'        => $tableSession?->restaurant_waiter_id
                     ?? ($data['order_type'] === 'quick_sale' ? ($data['restaurant_waiter_id'] ?? null) : null),
-            ]);
+            ]
+                // ORDER-DAY-NO-1: the order number of the day (DI-129), given once when the order is first held; every
+                // later KOT, the bill and a recall keep it.
+                + app(\App\Services\Sales\OrderDayNumberService::class)->allocate((int) $data['branch_id'], $data['order_type']));
         }
 
         $createdLinesByClientKey = [];

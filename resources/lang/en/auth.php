@@ -12,6 +12,8 @@ return [
     'remember_me'      => 'Remember Me',
     'forgot_password'  => 'Forgot Password?',
     'sign_in'          => 'Sign In',
+    'signing_in'       => 'Signing in…',
+    'page_expired'     => 'This page was open for a long time, so it expired. Please sign in again.',
 
     'change_password'   => 'Change Password',
     'old_password'      => 'Old Password',

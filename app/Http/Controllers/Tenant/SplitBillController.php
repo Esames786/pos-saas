@@ -118,7 +118,10 @@ class SplitBillController extends Controller
                     'inventory_posted'            => false,
                     'created_by_user_id'          => auth('tenant')->id(),
                     'notes'                       => $data['notes'] ?? 'Split from ' . $salesOrder->sale_no,
-                ]);
+                ]
+                    // ORDER-DAY-NO-1: a split child is the same check — it keeps the parent's number of the day (DI-129),
+                    // never takes a new one. Named only when the parent has one (an order made before this change has none).
+                    + (filled($salesOrder->day_no) ? ['day_no' => $salesOrder->day_no, 'day_no_date' => $salesOrder->day_no_date?->toDateString()] : []));
 
                 $subtotal    = 0;
                 $discountTotal = 0;

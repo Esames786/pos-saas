@@ -164,6 +164,19 @@ class EscPosPayloadService
         return $this->center('BingooPos') . "\n" . $this->center('Bingoopos.com') . "\n";
     }
 
+    /**
+     * ORDER-DAY-NO-1 — a client asked for the short "DI-129" their old software printed: the order's running number
+     * for its type, restarting every morning. The order keeps its sale_no; this is an extra, printed only when the
+     * layout switch is on (default OFF, so no ticket changes on deploy). Read null-safe like show_cancel_cross: a
+     * layout row from before the migration has no such attribute and must print today's ticket.
+     */
+    private function dayNo(SalesOrder $sale, ?\App\Models\Tenant\ReceiptLayoutSetting $layout): ?string
+    {
+        $no = trim((string) ($sale->day_no ?? ''));
+
+        return $no !== '' && $layout !== null && (bool) ($layout->show_day_no ?? false) ? $no : null;
+    }
+
     /** The branch's saved layout row for this document type (null = never configured). */
     private function layoutFor(?int $branchId, string $documentType): ?\App\Models\Tenant\ReceiptLayoutSetting
     {
@@ -278,6 +291,11 @@ class EscPosPayloadService
         }
         // PRINT-FORMAT-PARITY-1: order type leads the ticket (kitchen reads it first).
         $out .= $this->scaled('** ' . strtoupper(str_replace('_', ' ', (string) ($payload['order_type'] ?? 'SALE'))) . ' **', $big, true, true);
+        // ORDER-DAY-NO-1: the order number of the day (DI-129) under the type, at least double size, as on the KOT.
+        // From the job's own snapshot, so a reprint prints what the first copy printed.
+        if ((bool) ($layout['show_day_no'] ?? false) && trim((string) ($payload['day_no'] ?? '')) !== '') {
+            $out .= $this->scaled(trim((string) $payload['day_no']), ['w' => max($big['w'], 2), 'h' => max($big['h'], 2)], true, true);
+        }
         if ($layout['show_order_no'] ?? true) {
             $out .= $this->center((string) ($payload['sale_no'] ?? '')) . "\n";
         }
@@ -898,6 +916,10 @@ class EscPosPayloadService
             $out .= $this->center('** ' . strtoupper(str_replace('_', ' ', $sale->order_type ?? 'SALE')) . ' **') . "\n";
             $out .= str_repeat('-', 42) . "\n";
         }
+        // ORDER-DAY-NO-1: the number the counter calls out, big, above the long receipt number.
+        if (($dayNo = $this->dayNo($sale, $layout)) !== null) {
+            $out .= $this->scaled('Order No: ' . $dayNo, ['w' => 2, 'h' => 2], true, true);
+        }
         if ($show('show_order_no')) {
             $out .= "Receipt: {$sale->sale_no}\n";
         }
@@ -1221,6 +1243,11 @@ class EscPosPayloadService
         }
         $orderTypeLabel = strtoupper(str_replace('_', ' ', $sale->order_type ?? 'SALE'));
         $out .= $this->scaled($stars ? '** ' . $orderTypeLabel . ' **' : $orderTypeLabel, $typeBig, true, true);
+        // ORDER-DAY-NO-1: the order's number of the day (DI-129) right under its type, at least double size —
+        // the same number on the first KOT, every addition KOT and the bill.
+        if (($dayNo = $this->dayNo($sale, $layout)) !== null) {
+            $out .= $this->scaled($dayNo, ['w' => max($tableBig['w'], 2), 'h' => max($tableBig['h'], 2)], true, true);
+        }
         // One ticket per category — name the category so the station knows the slip is theirs.
         // The show_category_header toggle (default ON) lets a single-station kitchen drop this line.
         if ($show('show_category_header', true) && ! empty($payload['kot_category'])) {
