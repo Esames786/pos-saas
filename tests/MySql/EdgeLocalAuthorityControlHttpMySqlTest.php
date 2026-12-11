@@ -6,9 +6,11 @@ use App\Http\Controllers\Edge\EdgeLocalAuthorityControlController;
 use App\Models\Tenant\User;
 use App\Services\Edge\EdgeAuthorityService;
 use App\Services\Edge\EdgeHandbackOrchestrator;
+use App\Services\Edge\EdgeOfflineSwitchService;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Permission;
@@ -105,6 +107,14 @@ class EdgeLocalAuthorityControlHttpMySqlTest extends MySqlTenantTestCase
             // The health page (same group) and the actions share one guard set — no weaker group for the actions.
             $this->assertSame(Route::getRoutes()->getByName('edge.local.pos.health.view')->middleware(), array_values(array_diff($raw, ['throttle:6,1'])));
         }
+
+        // 0.9.1 K8: the live switch status the page polls — GET, same guard set as the page itself, allowlisted, no API path.
+        $status = Route::getRoutes()->getByName('edge.local.pos.authority.switch-status');
+        $this->assertNotNull($status);
+        $this->assertSame(['GET', 'HEAD'], $status->methods());
+        $this->assertSame('edge/local/pos/authority/switch-status', $status->uri());
+        $this->assertSame(Route::getRoutes()->getByName('edge.local.pos.health.view')->middleware(), $status->middleware());
+        $this->assertTrue(\App\Support\EdgeRouteManifest::isAllowed('edge.local.pos.authority.switch-status'));
     }
 
     public function test_unauthenticated_and_unauthorized_requests_never_reach_the_engine(): void
@@ -137,15 +147,19 @@ class EdgeLocalAuthorityControlHttpMySqlTest extends MySqlTenantTestCase
         $this->assertSame('standby', $this->authorityState());
     }
 
-    public function test_switch_to_offline_is_refused_by_the_engine_while_the_cloud_still_holds_the_branch(): void
+    public function test_switch_to_offline_without_the_cloud_authority_names_the_one_action_and_changes_nothing(): void
     {
-        // Real engine, no mocks: standby + no lapsed lease → the engine's own refusal is shown verbatim, state unchanged.
+        // Real services, no mocks: lease mode is not provisioned on this appliance (no Cloud authority URL) — nothing any waiting
+        // could fix, so the press is refused at once with the one thing to do, and nothing is recorded.
         $r = $this->asLocal($this->user(true))->post('/edge/local/pos/authority/switch-offline', ['confirm' => 'yes']);
         $r->assertRedirect('/edge/local/pos/health');
         $ctl = session('authority_control');
         $this->assertFalse($ctl['ok']);
-        $this->assertStringStartsWith('Switch to Offline refused: ', $ctl['message']);
-        $this->assertSame('standby', $this->authorityState(), 'a refused takeover never moves the authority');
+        $this->assertSame('refused', $ctl['outcome']);
+        $this->assertStringContainsString('run the Bingoo Edge setup', $ctl['message']);
+        $this->assertNull($ctl['switch_id']);
+        $this->assertSame('standby', $this->authorityState(), 'a refused switch never moves the authority');
+        $this->assertNull(app(EdgeOfflineSwitchService::class)->pending());
     }
 
     public function test_return_to_online_in_standby_is_idempotent_and_the_cli_contract_is_reused_for_blockers(): void
@@ -167,19 +181,56 @@ class EdgeLocalAuthorityControlHttpMySqlTest extends MySqlTenantTestCase
         $this->assertSame('local_active', $this->authorityState(), 'a blocked handback never moves the authority');
     }
 
-    public function test_switch_to_offline_calls_the_engine_with_confirmation_and_never_with_a_stale_override(): void
+    public function test_switch_to_offline_records_the_request_returns_at_once_and_the_page_shows_its_live_status(): void
     {
-        $this->mock(EdgeAuthorityService::class, function ($m) {
-            $m->shouldReceive('state')->andReturn('standby');
-            $m->shouldReceive('takeOver')->once()
-                ->withArgs(fn ($confirmed, $by, $acceptStale, $reason) => $confirmed === true && str_contains((string) $by, 'Control Owner') && $acceptStale === false && $reason === null)
-                ->andReturn(['state' => 'local_active', 'gates' => [], 'already' => false]);
-        });
-        // A stale override smuggled into the form is ignored: the engine is still called with acceptStale=false.
-        $r = $this->asLocal($this->user(true))->post('/edge/local/pos/authority/switch-offline', ['confirm' => 'yes', 'accept_stale' => '1', 'reason' => 'x']);
+        config(['edge.authority.heartbeat_url' => 'https://cloud.control.test/api/edge/authority/heartbeat', 'edge.authority.handback_url' => 'https://cloud.control.test/api/edge/authority/handback']);
+        Http::fake();
+        $owner = $this->user(true);
+        // K8: the press RECORDS the switch (state file) and returns at once; the authority worker completes it. A stale override
+        // smuggled into the form has nowhere to go: the record carries no override and the engine is not called from HTTP.
+        $r = $this->asLocal($owner)->post('/edge/local/pos/authority/switch-offline', ['confirm' => 'yes', 'accept_stale' => '1', 'reason' => 'x']);
         $r->assertRedirect('/edge/local/pos/health');
-        $this->assertTrue(session('authority_control')['ok']);
-        $this->assertStringContainsString('OFFLINE', session('authority_control')['message']);
+        $ctl = session('authority_control');
+        $this->assertTrue($ctl['ok'], $ctl['message']);
+        $this->assertSame('recorded', $ctl['outcome']);
+        $this->assertNotNull($ctl['switch_id']);
+        $this->assertSame('standby', $this->authorityState(), 'nothing switched inside the request');
+        Http::assertNothingSent();
+        $pending = app(EdgeOfflineSwitchService::class)->pending();
+        $this->assertSame([$ctl['switch_id'], 'pending', 'switch'], [$pending['id'], $pending['status'], $pending['source']]);
+        $this->assertStringContainsString('Control Owner', (string) $pending['requested_by'], 'identity from the session');
+        $this->assertArrayNotHasKey('accept_stale', $pending);
+        $this->assertArrayNotHasKey('reason', $pending);
+
+        // A second press (or a second person) does not start a second switch.
+        $this->asLocal($owner)->post('/edge/local/pos/authority/switch-offline', ['confirm' => 'yes']);
+        $this->assertSame('already_pending', session('authority_control')['outcome']);
+
+        // The small JSON the page polls: non-secret, never cached, works for any enrolled session on the branch.
+        $s = $this->asLocal($this->user(false))->getJson('/edge/local/pos/authority/switch-status');
+        $s->assertOk();
+        $this->assertStringContainsString('no-store', (string) $s->headers->get('Cache-Control'));
+        $this->assertSame(['standby', 'cloud', 'pending', true], [$s->json('state'), $s->json('selling'), $s->json('switch.status'), $s->json('switch.active')]);
+        $this->assertNotEmpty($s->json('switch.message'));
+        $this->assertStringNotContainsString('device_secret', $s->getContent());
+
+        // The page renders the live status block and lets Return to Online withdraw the pending switch.
+        $html = $this->asLocal($owner)->get('/edge/local/pos/health');
+        $html->assertOk();
+        $html->assertSee('id="switch-status"', false)->assertSee('data-active="1"', false)->assertSee('Switching to Offline…')
+            ->assertSee('/edge/local/pos/authority/switch-status', false);
+        $this->assertDoesNotMatchRegularExpression('/id="btn-return-online"[^>]*disabled/', $html->getContent(), 'Return to Online is enabled while a switch is pending');
+
+        $this->asLocal($owner)->post('/edge/local/pos/authority/return-online', ['confirm' => 'yes']);
+        $ctl = session('authority_control');
+        $this->assertSame(['switch_cancelled', true], [$ctl['outcome'], $ctl['ok']]);
+        $this->assertNull(app(EdgeOfflineSwitchService::class)->pending());
+        $this->assertSame('cancelled', $this->asLocal($owner)->getJson('/edge/local/pos/authority/switch-status')->json('switch.status'));
+        $this->assertSame('standby', $this->authorityState());
+
+        // JSON clients get JSON.
+        $j = $this->asLocal($owner)->postJson('/edge/local/pos/authority/switch-offline', ['confirm' => 'yes']);
+        $j->assertOk()->assertJsonPath('outcome', 'recorded')->assertJsonPath('ok', true);
     }
 
     public function test_a_concurrent_click_waits_and_an_already_offline_appliance_is_idempotent(): void

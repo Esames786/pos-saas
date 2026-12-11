@@ -331,8 +331,11 @@ class EdgeCleanMachineInstallMySqlTest extends MySqlTenantTestCase
         $this->assertFileExists($this->dataRoot . '\\gateway\\service-plan.json');
         $plan = json_decode((string) file_get_contents($this->dataRoot . '\\gateway\\service-plan.json'), true);
         // EDGE 0.9 (stream B): the signed auto-updater is the sixth supervised task (EdgeSupervisionPlan::UPDATER_TASK, same LOCAL SERVICE principal).
-        $this->assertSame(['BingooEdgeWeb1', 'BingooEdgePrintWorker', 'BingooEdgeSyncSender', 'BingooEdgeAuthorityWorker', 'BingooEdgeBackup', 'BingooEdgeUpdater'], array_column($plan['tasks'], 'name'));
+        // 0.9.1: + the heartbeat loop (W1) and the 2-minute self-heal (W3, LOCAL SERVICE since the privilege split); the one SYSTEM
+        // task is the PowerShell self-heal helper, described apart from the tasks.
+        $this->assertSame(['BingooEdgeWeb1', 'BingooEdgePrintWorker', 'BingooEdgeSyncSender', 'BingooEdgeAuthorityWorker', 'BingooEdgeHeartbeat', 'BingooEdgeSelfHeal', 'BingooEdgeBackup', 'BingooEdgeUpdater'], array_column($plan['tasks'], 'name'));
         $this->assertSame('BingooEdgeGateway', $plan['gateway']['name']);
+        $this->assertSame('BingooEdgeSelfHealHelper', $plan['self_heal_helper']['name'] ?? null);
         foreach ($plan['tasks'] as $t) {
             $this->assertSame('NT AUTHORITY\\LOCAL SERVICE', $t['principal']);
             $this->assertStringNotContainsString('SECRET', strtoupper($t['arguments']));

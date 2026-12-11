@@ -175,6 +175,62 @@ PHP;
         }
     }
 
+    /**
+     * 11 Dec 2026 (a live branch, 0.9.1): the returns copy read a constant of the Cloud-only projection class, which this artifact
+     * does not contain, so every apply (and the offline return guard) died on the appliance while the developer tree passed.
+     * Run that exact code INSIDE the built artifact.
+     */
+    public function test_the_returns_copy_code_runs_inside_the_artifact_without_cloud_classes(): void
+    {
+        $dest = $this->buildArtifact();
+        $this->assertFileDoesNotExist($dest . '/app/Services/Edge/EdgeReturnableSaleProjectionService.php');
+
+        // The vendor junction's autoloader can resolve App\ classes through the junction's REAL path (the developer tree,
+        // which has every class), so the probe puts an App\ loader in front that loads ONLY files present in the artifact —
+        // exactly what a packaged appliance can load.
+        $probe = <<<'PHP'
+<?php
+require __DIR__ . '/vendor/autoload.php';
+spl_autoload_register(function (string $class): void {
+    if (! str_starts_with($class, 'App\\')) {
+        return;
+    }
+    $file = __DIR__ . '/app/' . str_replace('\\', '/', substr($class, 4)) . '.php';
+    if (! is_file($file)) {
+        throw new RuntimeException('NOT_IN_ARTIFACT: ' . $class);
+    }
+    require $file;
+}, true, true);
+$app = require __DIR__ . '/bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+try {
+    class_exists(\App\Services\Edge\EdgeReturnableSaleProjectionService::class);
+    $projection = 'loadable';
+} catch (\Throwable $e) {
+    $projection = 'absent';
+}
+try {
+    $c = \App\Services\Edge\EdgeReturnableSaleCacheService::class;
+    $q = $c::scopeReturnable(\Illuminate\Support\Facades\DB::connection()->query()->from('sales_orders'));
+    echo json_encode(['ok' => true, 'projection' => $projection, 'delta' => $c::packageMode(['mode' => 'delta']), 'full' => $c::packageMode([]), 'bindings' => $q->getBindings()]);
+} catch (\Throwable $e) {
+    echo json_encode(['ok' => false, 'projection' => $projection, 'error' => get_class($e) . ': ' . mb_substr($e->getMessage(), 0, 300)]);
+}
+PHP;
+        file_put_contents($dest . '\\returns_probe.php', $probe);
+        $res = Process::path($dest)
+            ->env(['APP_ROLE' => 'branch_server', 'EDGE_LOCAL_APP_KEY' => 'base64:' . base64_encode(random_bytes(32)), 'APP_ENV' => 'production'])
+            ->run(PHP_BINARY . ' returns_probe.php');
+
+        $data = json_decode(trim($res->output()), true);
+        $this->assertIsArray($data, 'probe output: ' . $res->output() . ' ' . $res->errorOutput());
+        $this->assertSame('absent', $data['projection'], 'the probe must not be able to load the Cloud-only projection (else it proves nothing)');
+        $this->assertTrue($data['ok'], 'the returns copy code failed inside the artifact: ' . ($data['error'] ?? ''));
+        $this->assertSame('delta', $data['delta']);
+        $this->assertSame('full', $data['full']);
+        $this->assertSame(['paid', 'partially_returned', 'cloud_mirror', 'paid', 'partially_returned'], $data['bindings']);
+    }
+
     private function rrmdir(string $dir): void
     {
         if (! is_dir($dir)) {

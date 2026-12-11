@@ -52,6 +52,11 @@ if (\App\Support\EdgeRuntime::isCloudSafe()) {
     // Setting OFF (default) ho to kuch nahi karta. Held order kabhi nahi chhuta.
     Schedule::command('online-ordering:auto-cancel')->everyMinute()->withoutOverlapping();
 
+    // EDGE 0.9.1 (W8) — Branch Server email alert: one email when a Branch Server goes silent while a shift is open (or after
+    // a refused Online sale), or reports a sick database for over a minute; one "back to normal". Never at the nightly
+    // switch-off. Sent inline; a failed send is retried the next minute. Cloud-only (not on the appliance CLI allowlist).
+    Schedule::command('edge:alerts:watch')->everyMinute()->withoutOverlapping();
+
     // PLACE-LEARNING-1: deliver hue website orders se delivery areas ki jagahen pakki hoti jati hain (malik, 2 Nov).
     // Sirf paid orders parhti hai, POS ko nahi chhuti; OpenStreetMap ke qaide ke liye har sawal ke beech ~1 s.
     Schedule::command('online-ordering:learn-places --yes')->hourlyAt(25)->withoutOverlapping();

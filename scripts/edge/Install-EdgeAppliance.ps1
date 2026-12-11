@@ -376,7 +376,8 @@ Write-Host "  plan written: $planFile"
 # ---- 11. services ----------------------------------------------------------------------------------------------
 if (-not $NoServices) {
     Step 11 'Register-EdgeServices.ps1 -Action Register'
-    $regArgs = @{ Action = 'Register'; PlanFile = $planFile; ServiceAccount = $ServiceAccount }
+    # 0.9.1: -InstallRoot lets Register install the SYSTEM self-heal helper into <InstallRoot>\selfheal (elevated only)
+    $regArgs = @{ Action = 'Register'; PlanFile = $planFile; ServiceAccount = $ServiceAccount; InstallRoot = $InstallRoot }
     if ($CurrentUserServices) { $regArgs['CurrentUser'] = $true }
     if ($NoGateway) { $regArgs['NoGateway'] = $true }
     & (Join-Path $scriptDir 'Register-EdgeServices.ps1') @regArgs

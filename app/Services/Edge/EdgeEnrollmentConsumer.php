@@ -92,6 +92,12 @@ class EdgeEnrollmentConsumer
         if ((int) ($p['activation_epoch'] ?? -1) !== (int) $meta->activation_epoch) {
             $reject('epoch_mismatch');
         }
+        // 0.9.1 self-heal: a rebuilt database lost the consumed-jti table, so an assertion issued BEFORE the rebuild could be one
+        // that was already used - refused (single use survives a rebuild). No skew allowance: a fresh one is minted in seconds.
+        $rebuiltAt = self::databaseRebuiltAt();
+        if ($rebuiltAt !== null && $iat < $rebuiltAt) {
+            $reject('issued_before_database_rebuild');
+        }
 
         $user = User::on('tenant')->find((int) ($p['user_id'] ?? 0));
         if (! $user || ! EdgeUserAuthz::isActive($user) || ! EdgeUserAuthz::isEdgeLoginEligible($user)) {
@@ -145,6 +151,19 @@ class EdgeEnrollmentConsumer
 
             return $cred->fresh();
         });
+    }
+
+    /** heal.rebuilt_at of the K3 state file (unix time), or null when this database was never rebuilt / the file is unreadable. */
+    public static function databaseRebuiltAt(): ?int
+    {
+        try {
+            $at = (new SelfHeal\EdgeSelfHealState(new EdgeAuthorityStateFile()))->heal()['rebuilt_at'] ?? null;
+            $t = is_string($at) && $at !== '' ? strtotime($at) : false;
+
+            return $t === false ? null : $t;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /** No weak/default credential; enforce minimum strength per type. */

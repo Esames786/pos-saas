@@ -35,6 +35,20 @@ class EdgeLocalUserCredential extends Model
         'last_authenticated_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        // EDGE 0.9.1 K6: an enrolment / rotation / re-binding is journaled outside MySQL after commit (so a PIN survives a
+        // destroyed DB). A login's counters (failed_attempts, locked_until, last_authenticated_at) are never journaled.
+        static::created(function (self $credential) {
+            app(\App\Services\Edge\SelfHeal\EdgeJournal::class)->recordCredential($credential);
+        });
+        static::updated(function (self $credential) {
+            if ($credential->wasChanged(\App\Services\Edge\SelfHeal\EdgeJournal::CREDENTIAL_SIGNIFICANT)) {
+                app(\App\Services\Edge\SelfHeal\EdgeJournal::class)->recordCredential($credential);
+            }
+        });
+    }
+
     public function isActive(): bool
     {
         return $this->status === self::STATUS_ACTIVE;

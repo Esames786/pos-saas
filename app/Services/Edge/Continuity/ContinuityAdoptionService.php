@@ -240,6 +240,14 @@ class ContinuityAdoptionService
         }
         $mirroredAt = Carbon::parse($mirror->mirrored_at);
         $lastAck = Carbon::parse($meta->authority_last_ack_at);
+        // 0.9.1 K8: acks that arrive AFTER the takeover cannot make the mirror older — the Cloud has been fenced since (holder edge:
+        // it refuses the branch's sales), so nothing it holds for the branch moved. A cooperative Switch to Offline keeps its
+        // heartbeats acknowledged while the appliance sells; measuring against those later acks would refuse every adoption made
+        // more than max_mirror_age_seconds after the switch. Before the takeover the rule is unchanged.
+        $takeoverAt = $meta->authority_takeover_at ?? null;
+        if ($takeoverAt && Carbon::parse($takeoverAt)->lt($lastAck)) {
+            $lastAck = Carbon::parse($takeoverAt);
+        }
         $age = $mirroredAt->lt($lastAck) ? (int) $mirroredAt->diffInSeconds($lastAck, true) : 0;
         if ($age > $max) {
             $display = LiveStateMirror::display($mirroredAt) ?? '?';

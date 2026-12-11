@@ -255,6 +255,8 @@ class EdgeSyncOutboxService
         if ($affected !== 1) {
             throw new RuntimeException('OUTBOX_STALE_OWNER: this worker no longer owns the lease on this row; refusing to acknowledge.');
         }
+        // EDGE 0.9.1 K6: record the verified ACK in the journal (after commit) so compaction can drop the envelope.
+        app(\App\Services\Edge\SelfHeal\EdgeJournal::class)->recordOutboxAck((string) $row->sale_uuid, (string) $row->content_hash, $ackIngestionUuid, $ackPayload, self::CONN);
         $row->refresh();
     }
 

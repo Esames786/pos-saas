@@ -46,17 +46,23 @@ class EdgeLocalServicePlanCommand extends Command
         }
         $gatewayExe = (string) ($this->option('gateway') ?: ($dataRoot . DIRECTORY_SEPARATOR . 'gateway' . DIRECTORY_SEPARATOR . 'nginx.exe'));
 
+        $tasks = $plan->tasks($php, $appRoot);
         $out = [
             'edge_app_version' => (string) config('edge.app_version'),
             'php' => $php,
             'app_root' => $appRoot,
             'data_root' => $dataRoot,
-            'tasks' => $plan->tasks($php, $appRoot),
+            'tasks' => $tasks,
             'gateway' => $plan->gateway($gatewayExe, $dataRoot),
             'gateway_binary_present' => is_file($gatewayExe),
+            // 0.9.1 self-heal: the ONE SYSTEM task - the helper (Windows PowerShell + one admin-only script, no PHP), installed only
+            // by an elevated, attended setup - + the W6 hardening
+            'self_heal_helper' => $plan->selfHealHelper($appRoot, $dataRoot, $tasks),
+            'hardening' => $plan->hardening(),
             'web_workers' => $plan->webWorkers(),
             'invariants' => [
-                'principal_never_system' => true,
+                'principal_never_system' => true,          // every worker task (the self-heal check included) + the gateway
+                'system_task_is_self_heal_helper_only' => true, // System32 powershell.exe + <install root>\selfheal script, no PHP
                 'non_elevated' => true,
                 'artisan_tasks_edge_allowlisted_only' => true,
                 'no_secret_on_command_line' => true,

@@ -128,6 +128,15 @@ class EdgeAutoUpdateService
         }
         $this->store->merge(['staged' => ['version' => $version, 'root' => $root, 'manifest_sha256' => $release['manifest_sha256'], 'verified_at' => $now->toIso8601String()]]);
 
+        // 0.9.1: a package that needs elevated install steps (a new SYSTEM / heartbeat task, MySQL service recovery, my.ini
+        // durability, Fast Startup off, a database repair before the schema upgrade) is NEVER applied by this non-elevated
+        // updater: it says so plainly and waits for the attended setup (wizard, update mode). Not a refusal - the bytes are good.
+        $attended = self::attendedInstallReason($release, (array) ($verified['manifest'] ?? []), $current);
+        if ($attended !== null) {
+            return $this->remember(['result' => 'requires_wizard', 'version' => $version, 'code' => 'ATTENDED_INSTALL_NEEDED',
+                'message' => 'Edge ' . $version . ' needs an attended install - run the Bingoo Edge setup (update mode) as administrator: ' . $attended], false);
+        }
+
         // 3. GATE.
         $window = EdgeMaintenanceWindow::fromArray($release['maintenance_window'] ?? null, EdgeMaintenanceWindow::fromConfig());
         $facts = $this->runtime->facts();
@@ -192,6 +201,32 @@ class EdgeAutoUpdateService
         ];
     }
 
+    /**
+     * Why this package needs the attended (elevated) setup, or null. Read from the Cloud's release document and from the package's
+     * own signed manifest (`attended_install_below`: the version that last added elevated install steps; `requires_attended_install`:
+     * true or a reason; or `attended_install: {required, reason}`).
+     */
+    public static function attendedInstallReason(array $release, array $manifest, ?string $current = null): ?string
+    {
+        $below = trim((string) ($manifest['attended_install_below'] ?? ''));
+        $current ??= (string) config('edge.app_version');
+        $numeric = fn (string $v) => preg_match('/^\d+(?:\.\d+)*/', $v, $m) ? $m[0] : '';   // '0.9.1-edge' -> '0.9.1'
+        if ($numeric($below) !== '' && $numeric($current) !== '' && version_compare($numeric($current), $numeric($below), '<')) {
+            return "this appliance runs {$current}; versions before {$below} take it only through the attended setup (new Windows tasks, MySQL recovery and durability, database repair)";
+        }
+        foreach ([$release['requires_attended_install'] ?? null, $manifest['requires_attended_install'] ?? null,
+            is_array($manifest['attended_install'] ?? null) && ! empty($manifest['attended_install']['required']) ? ($manifest['attended_install']['reason'] ?? true) : null] as $flag) {
+            if ($flag === true || $flag === 1 || $flag === '1' || $flag === 'true') {
+                return 'new Windows services or database repair steps need administrator rights';
+            }
+            if (is_string($flag) && trim($flag) !== '' && ! in_array(strtolower(trim($flag)), ['0', 'false', 'no'], true)) {
+                return mb_substr(trim($flag), 0, 200);
+            }
+        }
+
+        return null;
+    }
+
     public static function normaliseRelease(array $doc): array
     {
         return [
@@ -211,6 +246,8 @@ class EdgeAutoUpdateService
             'update_package_file' => isset($doc['update_package_file']) ? (string) $doc['update_package_file'] : null,
             'download_expires_at' => isset($doc['download_expires_at']) ? (string) $doc['download_expires_at'] : null,
             'channel' => isset($doc['channel']) ? (string) $doc['channel'] : null,
+            // 0.9.1: the release needs the attended (elevated) setup - true or a reason string
+            'requires_attended_install' => $doc['requires_attended_install'] ?? null,
         ];
     }
 

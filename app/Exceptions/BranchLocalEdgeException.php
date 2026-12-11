@@ -71,7 +71,8 @@ class BranchLocalEdgeException extends RuntimeException
                 return null;
             }
             $lease = \App\Models\Tenant\EdgeBranchAuthorityLease::on('tenant')->where('branch_id', (int) $branch->id)->first();
-            if (! $lease || $lease->isReleased() || $lease->holder !== \App\Models\Tenant\EdgeBranchAuthorityLease::HOLDER_CLOUD
+            // EDGE 0.9.1 (K2): a DETACHED lease never fences, so it never explains a refusal either.
+            if (! $lease || $lease->isReleased() || $lease->isDetached() || $lease->holder !== \App\Models\Tenant\EdgeBranchAuthorityLease::HOLDER_CLOUD
                 || $lease->last_heartbeat_at === null || ! $lease->isExpired()) {
                 return null;
             }

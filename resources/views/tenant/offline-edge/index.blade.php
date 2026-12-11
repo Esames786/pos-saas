@@ -21,6 +21,9 @@
     @if(session('status'))
         <div class="alert alert-success">{{ session('status') }}</div>
     @endif
+    @if(session('warning'))
+        <div class="alert alert-warning edge-flash-warning">{{ session('warning') }}</div>
+    @endif
     @foreach($errors->all() as $err)
         <div class="alert alert-danger">{{ $err }}</div>
     @endforeach
@@ -111,11 +114,26 @@
                         <tr>
                             <td class="fw-semibold">{{ $row['name'] }}</td>
                             <td><span class="badge bg-secondary-subtle text-secondary">{{ ucfirst($row['lifecycle'] ?? 'inactive') }}</span></td>
-                            <td>
+                            <td class="text-break" style="white-space: normal; min-width: 260px;">
                                 @if($row['device'])
                                     <div class="small">
                                         <div class="fw-semibold">{{ $row['device']->device_name ?: 'Edge device' }}</div>
                                         <div class="text-muted">{{ $row['device']->status }} · paired {{ optional($row['device']->paired_at)->diffForHumans() }}</div>
+                                        {{-- EDGE 0.9.1 (K1/K2): one plain-language line — Healthy / Sick / Repairing / Silent since / Detached by / Unknown. --}}
+                                        @php
+                                            $srv = $row['server'] ?? null;
+                                        @endphp
+                                        @if($srv)
+                                            <div class="mt-1 edge-server-status" data-state="{{ $srv['state'] }}">Branch Server:
+                                                <span class="badge {{ $srv['badge'] }} edge-server-status-text">{{ $srv['text'] }}</span>
+                                                @if(!empty($srv['detach_reason']))
+                                                    <span class="text-muted">· {{ $srv['detach_reason'] }}</span>
+                                                @endif
+                                                @if(!empty($srv['note']))
+                                                    <div class="text-muted edge-server-status-note">{{ $srv['note'] }}</div>
+                                                @endif
+                                            </div>
+                                        @endif
                                         {{-- W-F version reporting: the build the appliance reports on its heartbeat (read-only facts). --}}
                                         @php $build = $row['build'] ?? null; @endphp
                                         @if($build)
@@ -188,7 +206,7 @@
                                     <div class="text-info small edge-setup-live">Setup code active — expires {{ optional($row['setup_expires'])->diffForHumans() }}</div>
                                 @endif
                             </td>
-                            <td class="text-end">
+                            <td class="text-end" style="white-space: normal; width: 360px; min-width: 300px; max-width: 380px;">{{-- the actions column never pushes the table wider than the screen --}}
                                 <div class="d-flex flex-wrap justify-content-end gap-1">
                                 @if($row['device'])
                                     @if(empty($securityOnly))
@@ -263,6 +281,54 @@
                                         <input type="number" name="after_seconds" min="180" max="3600" step="30" value="{{ $at['after_seconds'] }}" class="form-control form-control-sm d-inline-block" style="width: 6rem" aria-label="Seconds without the Cloud"> seconds
                                         <button class="btn btn-outline-warning btn-sm ms-1">Save</button>
                                         <div class="text-muted mt-1">Off by default. When on, the Branch Server takes over selling by itself only after the internet has been gone this long AND its own safety checks pass (clock, lease, sync) AND its local switch allows it. The Online POS is paused while it sells. Return to Online is always manual.</div>
+                                    </form>
+                                @endif
+                                {{-- EDGE 0.9.1 (K2): Owner-only Detach / Re-attach. POST + CSRF + confirm; a typed word while it sells offline. --}}
+                                @php
+                                    $srv = $row['server'] ?? null;
+                                @endphp
+                                @if($row['device'] && $srv && !$srv['detached'] && !empty($canDetach))
+                                    <form method="POST" action="{{ url('/settings/offline-edge/branches/' . $row['id'] . '/detach') }}" class="mt-2 small text-start border rounded p-2 edge-detach-form"
+                                          onsubmit="return confirm('Detach this Branch Server? The Online POS will keep selling even when the Branch Server is switched off or broken. Offline selling stays off until you press Re-attach.');">
+                                        @csrf
+                                        <div class="fw-semibold">Detach Branch Server</div>
+                                        <div class="text-muted mb-1">Use this when the Branch Server PC is broken or will stay off. The Online POS then never waits for it.</div>
+                                        <input type="text" name="reason" maxlength="190" class="form-control form-control-sm mb-1" placeholder="Why? (optional)" aria-label="Reason for detaching">
+                                        @if($srv['selling_offline'])
+                                            <div class="text-danger mb-1 edge-detach-typed">The Branch Server is selling offline right now. Its offline sales will still reach the Cloud. To detach it anyway, type <strong>{{ $detachWord }}</strong> here:</div>
+                                            <input type="text" name="confirm_text" maxlength="40" class="form-control form-control-sm mb-1" autocomplete="off" required aria-label="Type {{ $detachWord }} to confirm">
+                                        @endif
+                                        <button class="btn btn-outline-danger btn-sm"><i class="ti ti-link-off me-1"></i>Detach</button>
+                                    </form>
+                                @endif
+                                @if($row['device'] && $srv && $srv['detached'] && !empty($canReattach))
+                                    <form method="POST" action="{{ url('/settings/offline-edge/branches/' . $row['id'] . '/reattach') }}" class="mt-2 small text-start border rounded p-2 edge-reattach-form"
+                                          onsubmit="return confirm('Re-attach this Branch Server? It will protect offline selling again.');">
+                                        @csrf
+                                        <div class="fw-semibold">Re-attach Branch Server</div>
+                                        @if($srv['silent'])
+                                            <div class="text-warning mb-1 edge-reattach-warning">
+                                                @if(!empty($srv['silent_since']))
+                                                    Careful: the Branch Server has been silent since {{ $srv['silent_since'] }}.
+                                                @else
+                                                    Careful: the Branch Server has not sent any message yet.
+                                                @endif
+                                                Switch it on first. The Online POS keeps selling until it sends a message again.
+                                            </div>
+                                        @else
+                                            <div class="text-muted mb-1">The Branch Server will protect offline selling again.</div>
+                                        @endif
+                                        <button class="btn btn-outline-primary btn-sm"><i class="ti ti-link me-1"></i>Re-attach</button>
+                                    </form>
+                                @endif
+                                {{-- EDGE 0.9.1 (W8): Owner-only "Alert email" — who is told when this Branch Server has a problem. --}}
+                                @if($row['device'] && !empty($canDetach))
+                                    <form method="POST" action="{{ url('/settings/offline-edge/branches/' . $row['id'] . '/alert-email') }}" class="mt-2 small text-start border rounded p-2 edge-alert-email-form">
+                                        @csrf
+                                        <div class="fw-semibold">Alert email</div>
+                                        <div class="text-muted mb-1">We send one email if this Branch Server goes silent while the shop is open, or gets sick — and one when it is fine again. Up to 5 emails, separated by commas.</div>
+                                        <input type="text" name="alert_emails" maxlength="500" value="{{ $row['alert_emails'] ?? '' }}" class="form-control form-control-sm mb-1" placeholder="owner@example.com" aria-label="Alert email">
+                                        <button class="btn btn-outline-secondary btn-sm"><i class="ti ti-mail me-1"></i>Save</button>
                                     </form>
                                 @endif
                                 @if($row['device'] && empty($securityOnly) && $win)

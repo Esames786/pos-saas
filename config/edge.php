@@ -68,6 +68,15 @@ return [
         // Effective only when the Cloud branch setting is ALSO on (AutoTakeoverEvaluator). Default false in every 0.9 package:
         // enabling it at a real site needs the owner's GO twice (Cloud setting + this env).
         'auto_takeover_allowed'   => filter_var(env('EDGE_AUTO_TAKEOVER_ALLOWED', false), FILTER_VALIDATE_BOOL),
+        // 0.9.1 SELF-HEAL (W1/K8, docs/plans/edge-branch-server-self-heal-2026-12-10.md). The heartbeat loop beats on its own clock
+        // (interval_seconds) with these short HTTP bounds (never above the sync transport's); the authority worker's pulls get a
+        // per-tick wall-clock budget (the rest resumes next tick) and a shorter connect bound; a Switch to Offline is COOPERATIVE
+        // (one direct local_active beat, instant) while the last acknowledged beat is younger than cooperative_ack_max_age_seconds.
+        'heartbeat_connect_timeout'       => (int) env('EDGE_AUTHORITY_HEARTBEAT_CONNECT_TIMEOUT', 5),
+        'heartbeat_timeout'               => (int) env('EDGE_AUTHORITY_HEARTBEAT_TIMEOUT', 10),
+        'tick_budget_seconds'             => (int) env('EDGE_AUTHORITY_TICK_BUDGET', 60),
+        'pull_connect_timeout'            => (int) env('EDGE_AUTHORITY_PULL_CONNECT_TIMEOUT', 5),
+        'cooperative_ack_max_age_seconds' => (int) env('EDGE_AUTHORITY_COOPERATIVE_ACK_MAX_AGE', 60),
     ],
 
     /*
@@ -99,6 +108,24 @@ return [
         // N is a superset of any Online list of 50 after the operator's order-type / data-scope narrowing.
         'recent_orders_mirror_limit' => (int) env('EDGE_RECENT_ORDERS_MIRROR_LIMIT', 200),
         'offline_refund_methods' => ['cash'],
+        // EDGE 0.9.1 (K4) — returnable/refresh?since: a delta carries only the population sales that changed since the
+        // appliance's cursor. A cursor whose last FULL package is older than this many hours gets a full package instead (a
+        // periodic safety net for edits that never touched a fingerprinted column); unchanged rows are still never rewritten.
+        'delta_full_refresh_hours' => (int) env('EDGE_RETURNS_DELTA_FULL_REFRESH_HOURS', 6),
+        // Above this many population sales the Cloud issues no cursor (the appliance then pulls full packages, as 0.9.0 did).
+        'delta_max_population' => (int) env('EDGE_RETURNS_DELTA_MAX_POPULATION', 20000),
+    ],
+
+    /*
+    | EDGE 0.9.1 (W8) — the Branch Server EMAIL ALERT (Cloud only; `edge:alerts:watch`, every minute). One email per episode
+    | plus one "back to normal": SILENT = no heartbeat for silent_after_seconds while a shift is open or after a refused Online
+    | sale; SICK = the Branch Server reports a sick database for longer than sick_after_seconds. Recipients = `emails`
+    | (comma-separated, may be empty) ∪ each branch's Owner-only "Alert email" field on Settings → Offline Edge.
+    */
+    'alerts' => [
+        'emails'               => env('EDGE_ALERT_EMAILS', ''),
+        'silent_after_seconds' => (int) env('EDGE_ALERT_SILENT_AFTER_SECONDS', 120),
+        'sick_after_seconds'   => (int) env('EDGE_ALERT_SICK_AFTER_SECONDS', 60),
     ],
 
     /*
@@ -217,6 +244,11 @@ return [
         'service_control'        => env('EDGE_AUTO_UPDATE_SERVICE_CONTROL', 'tasks'),
         // An "Update now" request (status page / Cloud flag) stays valid this long; afterwards the window rule applies again.
         'update_now_ttl_minutes' => max(15, (int) env('EDGE_AUTO_UPDATE_NOW_TTL', 240)),
+        // 0.9.1: an appliance BELOW this version needs the attended (elevated) setup to take a package built from this tree -
+        // the version that last added elevated install steps (0.9.1: the SYSTEM self-heal task, the heartbeat task, MySQL service
+        // recovery, my.ini durability, Fast Startup off, a repair before the schema upgrade). Written into the package manifest
+        // (`attended_install_below`); the non-elevated auto-updater answers requires_wizard instead of applying it.
+        'attended_install_below' => '0.9.1',
     ],
 
     'backup' => [
@@ -350,6 +382,8 @@ return [
         // KHATRI OWNER CONTROL (21 Nov 2026): Switch to Offline / Return to Online on the health page (EdgeLocalAuthorityControlController).
         'edge.local.pos.authority.switch-offline',
         'edge.local.pos.authority.return-online',
+        // 0.9.1 K8: the Switch to Offline live status the health page polls (non-secret JSON).
+        'edge.local.pos.authority.switch-status',
         // EDGE 0.9 (21 Nov 2026): status-page "Update now" (stream B) and the counter self-enrolment endpoint (stream B / D).
         'edge.local.pos.updates.update-now',
         'edge.local.enroll',
@@ -446,6 +480,10 @@ return [
         'edge:local:bootstrap-pull', // first-boot: pull + verify + import the Cloud bootstrap snapshot, then acknowledge
         'edge:local:gateway-cert',   // import the LAN TLS certificate (PFX → PEM files under the data root) for the gateway
         'edge:local:uninstall-data', // EXPLICIT data removal at uninstall (typed confirmation; refuses while events are unsynced)
+        // 0.9.1 SELF-HEAL (docs/plans/edge-branch-server-self-heal-2026-12-10.md).
+        'edge:local:heartbeat-loop', // W1: the heartbeat on its own clock, from state/authority.json — works with the local DB down
+        'edge:local:self-heal',      // W3: detect a broken local DB and rebuild it (Cloud pull / kept snapshot + backup + journal)
+        'edge:local:journal',        // W4/K6: journal status / checkpoint / compaction (the hourly backup also maintains it)
         // 0.8.3 SERVICE RELIABILITY (read-only / wait-only operator commands).
         'edge:local:wait-db',        // bounded, classified wait for the Edge-local database (task command lines, updater, reboot drill)
         'edge:local:worker-status',  // singleton worker slots + recorded process identity (+ OS liveness with --probe)
@@ -730,6 +768,60 @@ return [
     'appliance' => [
         'data_root' => env('EDGE_DATA_ROOT'),
         'env_file'  => 'appliance.env',
+    ],
+    /*
+    | 0.9.1 SELF-HEAL — K3 state file dir (state/authority.json, EdgeAuthorityStateFile). Empty = <data_root>/state on an
+    | appliance, storage/app/edge-state in a dev tree. Tests point it at a temp dir.
+    */
+    'state' => [
+        'dir' => env('EDGE_STATE_DIR'),
+    ],
+    /*
+    | 0.9.1 SELF-HEAL (W3/W6, edge:local:self-heal) — after a power cut the Branch Server checks its own MySQL and rebuilds a
+    | broken database with no person (EdgeSelfHealService). Defaults are the appliance layout written by the setup wizard;
+    | a developer tree has no C:\BingooEdge\mysql\my.ini, so it only DETECTS (mysql_control auto -> none). Never secret.
+    */
+    'self_heal' => [
+        'enabled'                   => filter_var(env('EDGE_SELF_HEAL_ENABLED', true), FILTER_VALIDATE_BOOL),
+        // auto = elevated (the attended setup) -> service (direct), not elevated (the LOCAL SERVICE 2-minute task) -> helper
+        // (every privileged step is a request to the SYSTEM helper task, BingooEdgeSelfHealHelper), developer tree -> none
+        'mysql_control'             => env('EDGE_SELF_HEAL_MYSQL_CONTROL', 'auto'),     // auto | service | helper | process | none
+        'mysql_service'             => env('EDGE_MYSQL_SERVICE', 'BingooEdgeMySQL'),
+        'mysql_ini'                 => env('EDGE_MYSQL_INI', 'C:\\BingooEdge\\mysql\\my.ini'),
+        'writer_control'            => env('EDGE_SELF_HEAL_WRITER_CONTROL', 'auto'),    // auto | tasks | helper | none
+        'helper_ipc_dir'            => env('EDGE_SELF_HEAL_HELPER_IPC_DIR'),            // empty = <state dir>\helper
+        'helper_pickup_seconds'     => (int) env('EDGE_SELF_HEAL_HELPER_PICKUP', 20),   // not picked up this long = helper not running
+        'helper_stale_minutes'      => 5,                                               // health: helper heartbeat older than this
+        'check_tables'              => null,                                            // null = EdgeSelfHealIntegrityProbe::DEFAULT_TABLES
+        'integrity_every_hours'     => (int) env('EDGE_SELF_HEAL_INTEGRITY_HOURS', 24), // + after every mysqld (re)start
+        'integrity_timeout_seconds' => (int) env('EDGE_SELF_HEAL_INTEGRITY_TIMEOUT', 180),
+        'unreachable_grace_seconds' => (int) env('EDGE_SELF_HEAL_UNREACHABLE_GRACE', 300), // a running mysqld refusing logins this long = broken
+        'db_init_timeout_seconds'   => 1800,
+        'bootstrap_timeout_seconds' => 900,
+        'keep_broken'               => (int) env('EDGE_SELF_HEAL_KEEP_BROKEN', 2),       // moved-aside data folders / schemas kept
+        'retry_base_minutes'        => 5,
+        'retry_max_minutes'         => 360,
+        'keep_snapshot_enabled'     => filter_var(env('EDGE_KEEP_SNAPSHOT', true), FILTER_VALIDATE_BOOL),
+        'snapshot_dir'              => env('EDGE_SNAPSHOT_DIR'),                        // empty = <data_root>/snapshots
+        'keep_snapshots'            => (int) env('EDGE_KEEP_SNAPSHOTS', 2),
+        'keep_snapshot_min_minutes' => (int) env('EDGE_KEEP_SNAPSHOT_MIN_MINUTES', 30),  // config refreshes sealed at most this often
+        'secrets_file'              => env('EDGE_SELF_HEAL_SECRETS_FILE'),              // empty = <data_root>/config/selfheal.env
+        'work_dir'                  => env('EDGE_SELF_HEAL_WORK_DIR'),                  // empty = <data_root>/heal
+        'stale_check_minutes'       => 15,                                              // health: the 2-minute task has not run for this long
+    ],
+    /*
+    | 0.9.1 SELF-HEAL — K6 journal (EdgeJournal): an append-only, encrypted (recovery key) copy of every outbox event,
+    | acknowledgement, PIN credential and till customer, written after each commit OUTSIDE MySQL. Empty dir =
+    | <data_root>/journal on an appliance, storage/app/edge-journal in a dev tree. Compacted once a day or past compact_bytes.
+    | K9 heal captures (EdgeOwnDataRecovery): <data_root>/heal, storage/app/edge-heal in a dev tree.
+    */
+    'journal' => [
+        'dir'           => env('EDGE_JOURNAL_DIR'),
+        'enabled'       => (bool) env('EDGE_JOURNAL_ENABLED', true),
+        'compact_bytes' => (int) env('EDGE_JOURNAL_COMPACT_BYTES', 5 * 1024 * 1024),
+    ],
+    'heal' => [
+        'dir' => env('EDGE_HEAL_DIR'),
     ],
     /*
     | PRINT ARCHITECTURE LOCK (P4 §3). Network (LAN) printers: Online = the Cloud print path; Local Mode = the

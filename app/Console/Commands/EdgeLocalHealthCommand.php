@@ -74,6 +74,15 @@ class EdgeLocalHealthCommand extends Command
         $rows[] = ['Gateway', ($r['gateway']['kind'] ?? 'nginx') . ' :' . $r['gateway']['https_port'] . ' · ' . ($r['gateway']['https_listening'] ? 'listening' : 'not listening') . ' · cert ' . ($r['gateway']['certificate_present'] ? ('present' . (isset($r['gateway']['certificate']['days_left']) ? ', ' . $r['gateway']['certificate']['days_left'] . ' days left' : '')) : 'MISSING')];
         $rows[] = ['Backup', ($r['backup']['recovery_key_configured'] ? 'key ok' : 'NO KEY') . ' · last ' . ($r['backup']['last']['created_at'] ?? 'never') . ' · path ' . $r['backup']['path']];
         $rows[] = ['Update', 'active ' . ($r['update']['active_version_pointer'] ?? '-') . ' · verify key ' . ($r['update']['public_key_configured'] ? 'ok' : 'MISSING') . ' · last ' . ($r['update']['last']['result'] ?? '-')];
+        // 0.9.1 self-heal: power-cut protection of the local database
+        $sh = $r['integrity']['self_heal'] ?? null;
+        $ini = $r['integrity']['mysql_ini'] ?? null;
+        $rows[] = ['DB self-heal', is_array($sh) && ! isset($sh['error'])
+            ? ('check ' . ($sh['last_check_at'] ?? 'never') . ' (' . ($sh['last_check_result'] ?? '-') . ') · last heal ' . ($sh['last_result'] ?? 'never') . ($sh['last_heal_at'] ? ' ' . $sh['last_heal_at'] : '')
+                . ($sh['phase'] && $sh['phase'] !== 'done' ? ' · NOW ' . $sh['phase'] : '') . ' · broken kept ' . count($r['integrity']['broken_kept'] ?? [])
+                . ' · MySQL auto-restart ' . ($sh['mysql_recovery_configured'] === null ? '?' : ($sh['mysql_recovery_configured'] ? 'on' : 'OFF'))
+                . ' · my.ini ' . (is_array($ini) && isset($ini['durable']) ? ($ini['durable'] ? 'durable' : 'NOT durable') : 'n/a'))
+            : ('unreadable' . (isset($sh['error']) ? ': ' . $sh['error'] : ''))];
         $rows[] = ['Auto failover', ($r['auto_failover_enabled'] ?? false) ? 'ON (automatic offline takeover enabled by the Cloud setting AND this appliance)' : 'no (supervised takeover only)'];
         $this->table(['Area', 'Status'], $rows);
         if ($r['problems'] !== []) {

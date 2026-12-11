@@ -1,49 +1,94 @@
 {
-    "built_at": "2026-12-10T12:55:14+00:00",
+    "built_at": "2026-12-11T18:24:23+00:00",
     "prod_branch": "feat/14d-2-plan-upgrade-requests",
-    "prod_branch_head": "67679d2c",
+    "prod_branch_head": "39c25370",
     "work": [
-        {
-            "path": "D:/laragon2/www/pos-saas-e10-heal",
-            "branch": "feat/edge-self-heal-20261210",
-            "head": "3ee24148",
-            "behind_prod": 0,
-            "ahead_of_prod": 3,
-            "last_commit": "2026-12-10\u00b7Merge production (67679d2c) into the 0.9.1 self-heal branch: Cloud fixes since 0.9.0 (offline readiness, release guard, switchover auto-reconcile, Cloud features to 8 Dec)",
-            "uncommitted_files": 1
-        },
         {
             "path": "D:/laragon2/www/pos-saas",
             "branch": "feat/14d-2-plan-upgrade-requests",
-            "head": "67679d2c",
+            "head": "39c25370",
             "behind_prod": 0,
             "ahead_of_prod": 0,
-            "last_commit": "2026-12-08\u00b7docs: deployment record GL-REVERSAL-COLOUR-1 + ADVANCE-CONFIRMED-ONLY-1 + CREDIT-BRACKETS-1 (01d03332 live 8 Dec ~12:58 PKT; perms/smoke unchanged, log errors 20->20; live render: 2 red + 2 amber on the voice-note booking, draft hides Record Advance, over-paid paper prints (2,395.00))",
+            "last_commit": "2026-12-11\u00b7Merge E10-HEAL: Branch Server self-heal, Cloud side (health heartbeat, Detach/Re-attach, status line, email alert, returnable delta)",
+            "uncommitted_files": 0
+        },
+        {
+            "path": "D:/laragon2/www/pos-saas-e10-heal",
+            "branch": "feat/edge-self-heal-20261210",
+            "head": "fdba31a9",
+            "behind_prod": 1,
+            "ahead_of_prod": 0,
+            "last_commit": "2026-12-11\u00b7docs(edge): Cloud deploy runbook brought to 11 Dec evening (base 87a82479, 0.9.2 fixes, pilot already on 0.9.1)",
+            "uncommitted_files": 0
+        },
+        {
+            "path": "D:/laragon2/www/pos-saas-e10-s1",
+            "branch": "hotfix/offline-edge-actions-visible",
+            "head": "d9c10874",
+            "behind_prod": 43,
+            "ahead_of_prod": 0,
+            "last_commit": "2026-12-11\u00b7OFFLINE-EDGE-ACTIONS-VISIBLE-1: the Offline Edge branch row keeps its action buttons on screen (actions column max ~380 px, text wraps) instead of pushing the table wider than the page",
+            "uncommitted_files": 0
+        },
+        {
+            "path": "D:/laragon2/www/pos-saas-e10-s2",
+            "branch": "e10/f2-gateway-port",
+            "head": "ae7b5ec6",
+            "behind_prod": 15,
+            "ahead_of_prod": 0,
+            "last_commit": "2026-12-11\u00b7edge 0.9.1 F-2: the gateway's HTTP->HTTPS redirect keeps a non-443 HTTPS port (a branch on :8443 no longer lands on :443)",
+            "uncommitted_files": 0
+        },
+        {
+            "path": "D:/laragon2/www/pos-saas-e10-s3",
+            "branch": "e10/s3-wizard-fix",
+            "head": "a4664d29",
+            "behind_prod": 13,
+            "ahead_of_prod": 0,
+            "last_commit": "2026-12-11\u00b7fix(edge wizard update): repair first, then the plan, then the approval - a stopped or crashing MySQL no longer blocks the update page",
+            "uncommitted_files": 0
+        },
+        {
+            "path": "D:/laragon2/www/pos-saas-pageexpired",
+            "branch": "feat/page-expired-1-20261211",
+            "head": "41ec0a0e",
+            "behind_prod": 0,
+            "ahead_of_prod": 1,
+            "last_commit": "2026-12-11\u00b7PAGE-EXPIRED-1: a second press on Sign In opens the dashboard; website checkout retries with a fresh token",
+            "uncommitted_files": 3
+        },
+        {
+            "path": "D:/laragon2/www/pos-saas-dayno",
+            "branch": "feat/order-day-no-20261210",
+            "head": "8dae43a7",
+            "behind_prod": 44,
+            "ahead_of_prod": 2,
+            "last_commit": "2026-12-10\u00b7docs(system-map): rebuild on ORDER-DAY-NO-1 (+order_day_counters: 251/441/263/762)",
+            "uncommitted_files": 0
+        },
+        {
+            "path": "D:/laragon2/www/pos-saas-e10-s4",
+            "branch": "e10/s4-journal",
+            "head": "2e90b5fd",
+            "behind_prod": 39,
+            "ahead_of_prod": 0,
+            "last_commit": "2026-12-10\u00b7edge 0.9.1 S4: K6 sales journal + K9 own-data recovery + tolerant/partial backup + merge restore",
             "uncommitted_files": 0
         },
         {
             "path": "D:/laragon2/www/pos-saas-catering",
             "branch": "feat/kk-asks-20261208",
             "head": "67679d2c",
-            "behind_prod": 0,
+            "behind_prod": 44,
             "ahead_of_prod": 0,
             "last_commit": "2026-12-08\u00b7docs: deployment record GL-REVERSAL-COLOUR-1 + ADVANCE-CONFIRMED-ONLY-1 + CREDIT-BRACKETS-1 (01d03332 live 8 Dec ~12:58 PKT; perms/smoke unchanged, log errors 20->20; live render: 2 red + 2 amber on the voice-note booking, draft hides Record Advance, over-paid paper prints (2,395.00))",
             "uncommitted_files": 0
         },
         {
-            "path": "D:/laragon2/www/pos-saas-dayno",
-            "branch": "feat/order-day-no-20261210",
-            "head": "67679d2c",
-            "behind_prod": 0,
-            "ahead_of_prod": 0,
-            "last_commit": "2026-12-08\u00b7docs: deployment record GL-REVERSAL-COLOUR-1 + ADVANCE-CONFIRMED-ONLY-1 + CREDIT-BRACKETS-1 (01d03332 live 8 Dec ~12:58 PKT; perms/smoke unchanged, log errors 20->20; live render: 2 red + 2 amber on the voice-note booking, draft hides Record Advance, over-paid paper prints (2,395.00))",
-            "uncommitted_files": 18
-        },
-        {
             "path": "D:/laragon2/www/pos-saas-dashcash",
             "branch": "feat/website-addon-own-line-20261207",
             "head": "b8a21599",
-            "behind_prod": 6,
+            "behind_prod": 50,
             "ahead_of_prod": 0,
             "last_commit": "2026-12-07\u00b7docs: WEBSITE-ADDON-OWN-LINE-1 plan - re-run results after the indent change",
             "uncommitted_files": 0
@@ -52,7 +97,7 @@
             "path": "D:/laragon2/www/pos-saas-ksfit",
             "branch": "(detached)",
             "head": "d8af5c9a",
-            "behind_prod": 24,
+            "behind_prod": 68,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-26\u00b7docs: deployment record KITCHEN-SHEET-FIT-10-1 (dbf4c2cb live 26 Nov ~21:55 PKT; PERMISSIONS OK, smoke same 13/13, log errors 10 -> 10, live CSS verified)",
             "uncommitted_files": 0
@@ -61,7 +106,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-deploy",
             "branch": "deploy/edge-switchover-auto-reconcile-20261124",
             "head": "040e91f4",
-            "behind_prod": 28,
+            "behind_prod": 72,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-25\u00b7docs(status): Edge switchover auto-reconcile production deploy record, 25 Nov 2026 (ee0cf931 at 01:38 PKT, all shifts closed, no sales; compare PASS bar the known setup-session row and the Khatri PC being off; 0 new errors)",
             "uncommitted_files": 0
@@ -70,7 +115,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-autofix",
             "branch": "feat/edge-switchover-auto-reconcile-20261124",
             "head": "1a49e9cb",
-            "behind_prod": 31,
+            "behind_prod": 75,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-24\u00b7docs(system-map): rebuild on SWITCHOVER-AUTO-RECONCILE (no table/route change)",
             "uncommitted_files": 0
@@ -79,7 +124,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-fix",
             "branch": "fix/edge-offline-readiness-20261124",
             "head": "296bdd47",
-            "behind_prod": 38,
+            "behind_prod": 82,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-24\u00b7docs(system-map): rebuild on the EDGE-OFFLINE-READINESS-FIX candidate (no table/route change: 250/441/262/762; built from a clean tenant-only test DB)",
             "uncommitted_files": 0
@@ -88,8 +133,8 @@
             "path": "D:/laragon2/www/pos-saas-e09-integ",
             "branch": "edge09/integ",
             "head": "8e70b4b3",
-            "behind_prod": 49,
-            "ahead_of_prod": 1,
+            "behind_prod": 92,
+            "ahead_of_prod": 0,
             "last_commit": "2026-11-23\u00b7docs(khatri): 0.8.5 -> 0.9.0 maintenance runbook (prepared, NOT authorized): preconditions, roles, numbers, read-only prechecks incl. actual backup size, wizard update with the reviewed plan hash, verify, K6 rollback + lease-lapse recovery via the guarded release command, stop rules",
             "uncommitted_files": 0
         },
@@ -97,7 +142,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-prodref",
             "branch": "fix/edge-authority-release-guard",
             "head": "ced83beb",
-            "behind_prod": 42,
+            "behind_prod": 86,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-23\u00b7fix(edge lease): safe-release preconditions for edge:authority:release - a live lease is never released, an appliance-held lease needs --edge-stopped, --dry-run writes nothing, --by required, every release/refusal logged",
             "uncommitted_files": 0
@@ -106,7 +151,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-a",
             "branch": "edge09/a-continuity",
             "head": "a6a54d24",
-            "behind_prod": 86,
+            "behind_prod": 130,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-22\u00b7edge09(A): CP3 gap 3 - a refund paid in a continued shift is counted in the ORIGINAL Cloud shift",
             "uncommitted_files": 0
@@ -115,7 +160,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-b",
             "branch": "edge09/b-wizard",
             "head": "56dedf35",
-            "behind_prod": 61,
+            "behind_prod": 105,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-22\u00b7test(edge 0.9 CP6 r2): heartbeat PASS/FAIL line, the authority worker's lifetime across the update, a third Online sale after the pointer switch",
             "uncommitted_files": 0
@@ -124,7 +169,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-c",
             "branch": "edge09/c-cloud",
             "head": "4b5f5490",
-            "behind_prod": 86,
+            "behind_prod": 130,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-22\u00b7edge09(c): K2 cloud_url keeps a non-default app.url port on the central host (CP5 pre-flight)",
             "uncommitted_files": 0
@@ -133,7 +178,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-d",
             "branch": "edge09/d-counter",
             "head": "51ef82c6",
-            "behind_prod": 105,
+            "behind_prod": 149,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-22\u00b7test(edge 0.9 CP5, stream D): scenario s - cashier self-service Install Offline Counter, Windows-native in the Sandbox",
             "uncommitted_files": 0
@@ -142,7 +187,7 @@
             "path": "D:/laragon2/www/pos-saas-e09-e",
             "branch": "edge09/e-packaging",
             "head": "4407b033",
-            "behind_prod": 102,
+            "behind_prod": 146,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-22\u00b7fix(edge 0.9 packaging): slim MySQL profile keeps lib/private (ICU data for REGEXP) when the source has it",
             "uncommitted_files": 0
@@ -151,7 +196,7 @@
             "path": "D:/laragon2/www/pos-saas-printhere",
             "branch": "fix/manager-pin-shared-20261122",
             "head": "a7073249",
-            "behind_prod": 176,
+            "behind_prod": 220,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-22\u00b7MANAGER-PIN-SHARED-1: a shared manager PIN skips the requester's own row instead of refusing",
             "uncommitted_files": 0
@@ -160,7 +205,7 @@
             "path": "D:/laragon2/www/pos-saas-edge",
             "branch": "feat/edge-config-refresh-v1",
             "head": "82b8966b",
-            "behind_prod": 185,
+            "behind_prod": 229,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-21\u00b7plan(edge 0.9): auto-update of installed appliances from the Cloud (signed, standby-only, maintenance window, rollback)",
             "uncommitted_files": 0
@@ -169,7 +214,7 @@
             "path": "D:/laragon2/www/pos-saas-integ-khatri",
             "branch": "integ/khatri-cloud-edge-20261121",
             "head": "9a6c79e8",
-            "behind_prod": 178,
+            "behind_prod": 222,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-21\u00b7docs: GO/NO-GO - final clean full-suite line on the 35684723 tree (MySQL 2794/1/0, fast 426 with the 6 pre-existing unit reds); verdict GO for owner review, deployment still behind the owner GO",
             "uncommitted_files": 0
@@ -178,7 +223,7 @@
             "path": "D:/laragon2/www/pos-saas-integ-082",
             "branch": "integ/canonical-rehearsal-082",
             "head": "dc9f1cec",
-            "behind_prod": 224,
+            "behind_prod": 268,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-16\u00b7docs(integ): Phase F report - \u00a710 merges, \u00a711 five chunks with focused proofs, \u00a712 full gates (gate 1 Edge MySQL 771 green, gate 2 330 with the print_prepares cause fixed, gate 3 Unit 142 with 7 canonical-own reds classified by file identity, gate 4 Feature Edge+Pos 238 green); system map rebuilt from the integ test DBs (279 tables / 445 FKs / 749 screens)",
             "uncommitted_files": 0
@@ -187,7 +232,7 @@
             "path": "D:/laragon2/www/pos-saas-kkvenue",
             "branch": "feat/print-prepare-agent-20261111",
             "head": "c359dfc5",
-            "behind_prod": 501,
+            "behind_prod": 545,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-12\u00b7PRINT-PREPARE-1 + AGENT-UPGRADE-1: logon par khud chalna sabit (laptop, session 2) + internet jaane par bhi zinda",
             "uncommitted_files": 0
@@ -196,7 +241,7 @@
             "path": "D:/laragon2/www/pos-saas-webstore",
             "branch": "feat/online-ordering-20261014",
             "head": "5ab6c967",
-            "behind_prod": 530,
+            "behind_prod": 574,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-09\u00b7Merge PLACE-NAME-NEAR-1: a society's name picks the website area only within 1 km of the customer's pin",
             "uncommitted_files": 0
@@ -205,7 +250,7 @@
             "path": "D:/laragon2/www/pos-saas-costblock",
             "branch": "feat/cost-block-clarity-20261105",
             "head": "ea87e95f",
-            "behind_prod": 563,
+            "behind_prod": 607,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-06\u00b7System map rebuilt (COST-BLOCK-CLARITY-1)",
             "uncommitted_files": 0
@@ -214,7 +259,7 @@
             "path": "D:/laragon2/www/pos-saas-dealsplit-golden",
             "branch": "(detached)",
             "head": "19813266",
-            "behind_prod": 550,
+            "behind_prod": 594,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-06\u00b7Deployment record: PURCHASE-EDIT-RECOST-1 + PNL-DETAIL-RECOST-1 live (c94a2c79) \u2014 GRN #90 editable, P&L detail fixed, totals unchanged",
             "uncommitted_files": 0
@@ -223,7 +268,7 @@
             "path": "D:/laragon2/www/pos-saas-rel-083",
             "branch": "rel/0.8.3-service-reliability",
             "head": "0b73606f",
-            "behind_prod": 556,
+            "behind_prod": 600,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-06\u00b7docs: Agent F - clean-machine install class green after the host reboot (OK 1 test / 160 assertions, scratch on D:, edge_relf set); all 0.8.3 gates complete",
             "uncommitted_files": 0
@@ -232,7 +277,7 @@
             "path": "D:/laragon2/www/pos-saas-web-i18n",
             "branch": "feat/hide-public-prices-20261104",
             "head": "9000dd7c",
-            "behind_prod": 572,
+            "behind_prod": 616,
             "ahead_of_prod": 0,
             "last_commit": "2026-11-04\u00b7WEBSITE-HIDE-PRICES-1: SAAS_HIDE_PUBLIC_PRICES \u2014 website par koi qeemat nahi (\"Price on request\"), client demo ke liye",
             "uncommitted_files": 0
@@ -241,7 +286,7 @@
             "path": "D:/laragon2/www/pos-saas-catedit",
             "branch": "feat/catering-simplify-20261027",
             "head": "09ad9e87",
-            "behind_prod": 638,
+            "behind_prod": 682,
             "ahead_of_prod": 0,
             "last_commit": "2026-10-27\u00b7System map rebuilt (CATERING-SIMPLIFY-1, copy price)",
             "uncommitted_files": 0
@@ -250,7 +295,7 @@
             "path": "D:/laragon2/www/pos-saas-relc",
             "branch": "release/unified-w3w4-20261024",
             "head": "14458b95",
-            "behind_prod": 677,
+            "behind_prod": 721,
             "ahead_of_prod": 2,
             "last_commit": "2026-10-25\u00b7Release record: a backup is not an undo button \u2014 fix forward; any restore needs its own recovery plan",
             "uncommitted_files": 0
@@ -259,7 +304,7 @@
             "path": "D:/laragon2/www/pos-saas-rollout",
             "branch": "feat/rollout-completion-20261025",
             "head": "d822bbef",
-            "behind_prod": 672,
+            "behind_prod": 716,
             "ahead_of_prod": 1,
             "last_commit": "2026-10-25\u00b7ROLLOUT-1: deployment record \u2014 54bb81f9 live, reconciled, khatribiryani purchasing on with whole numbers off",
             "uncommitted_files": 0
@@ -268,7 +313,7 @@
             "path": "D:/laragon2/www/pos-saas-video",
             "branch": "feat/demo-video-pipeline",
             "head": "e0bae109",
-            "behind_prod": 1169,
+            "behind_prod": 1213,
             "ahead_of_prod": 17,
             "last_commit": "2026-10-25\u00b7RESTAURANT-VIDEO-1: poori working video \u2014 har order asli punch hota hai",
             "uncommitted_files": 0
@@ -277,7 +322,7 @@
             "path": "D:/laragon2/www/pos-saas-integ",
             "branch": "integration/unified-w2-20261022",
             "head": "983668a6",
-            "behind_prod": 722,
+            "behind_prod": 766,
             "ahead_of_prod": 1,
             "last_commit": "2026-10-23\u00b7Release-candidate record: d29487e2 tested frozen, baseline for the three known reds, merge-onto-production check, limits",
             "uncommitted_files": 0
@@ -286,7 +331,7 @@
             "path": "D:/laragon2/www/pos-saas-w2c",
             "branch": "feat/w2c-purchase-stock-qty-20261023",
             "head": "272b1a5a",
-            "behind_prod": 719,
+            "behind_prod": 763,
             "ahead_of_prod": 1,
             "last_commit": "2026-10-23\u00b7W2-C closing record: edf958d9 final, evidence per run, the one error read from the log, why the full suite was not repeated",
             "uncommitted_files": 0
@@ -295,7 +340,7 @@
             "path": "D:/laragon2/www/pos-saas-qrwaiter",
             "branch": "feat/unified-business-20261021",
             "head": "5441ead2",
-            "behind_prod": 736,
+            "behind_prod": 780,
             "ahead_of_prod": 0,
             "last_commit": "2026-10-21\u00b7Merge production (59787ff6: category parent guard) into the unified branch",
             "uncommitted_files": 4
@@ -304,7 +349,7 @@
             "path": "D:/laragon2/www/pos-saas-packs",
             "branch": "feat/pharmacy-packs-20261019",
             "head": "a0dc6790",
-            "behind_prod": 772,
+            "behind_prod": 816,
             "ahead_of_prod": 0,
             "last_commit": "2026-10-20\u00b7Docs: return without a bill built (plan section 13); system map rebuilt",
             "uncommitted_files": 0
@@ -313,7 +358,7 @@
             "path": "D:/laragon2/www/pos-saas-voice",
             "branch": "research/voice-ordering-agent",
             "head": "79c76679",
-            "behind_prod": 1106,
+            "behind_prod": 1150,
             "ahead_of_prod": 2,
             "last_commit": "2026-10-05\u00b7VOICE-ORDER-1: vendor options + bahar wale mashware ki do ghaltiyan darj",
             "uncommitted_files": 0
@@ -322,7 +367,7 @@
             "path": "D:/laragon2/www/pos-saas-catering/.codex-worktrees/history-urdu-ux",
             "branch": "fix/catering-history-urdu-ux-20260829",
             "head": "da8e2ed3",
-            "behind_prod": 1499,
+            "behind_prod": 1543,
             "ahead_of_prod": 0,
             "last_commit": "2026-08-29\u00b7Improve catering operator UX and Urdu print readability",
             "uncommitted_files": 0
@@ -331,7 +376,7 @@
             "path": "D:/laragon2/www/pos-saas-catering/.codex-worktrees/quoted-rate-persistence",
             "branch": "fix/catering-quoted-rate-persistence-20260828",
             "head": "e020c390",
-            "behind_prod": 1505,
+            "behind_prod": 1549,
             "ahead_of_prod": 0,
             "last_commit": "2026-08-29\u00b7fix(catering): persist punched customer rates",
             "uncommitted_files": 0
@@ -340,7 +385,7 @@
             "path": "D:/laragon2/www/pos-saas-catering/.codex-worktrees/catering-client-feedback",
             "branch": "fix/catering-client-feedback-20260827",
             "head": "893d8e44",
-            "behind_prod": 1518,
+            "behind_prod": 1562,
             "ahead_of_prod": 0,
             "last_commit": "2026-08-27\u00b7fix(catering): tighten time and item entry UX",
             "uncommitted_files": 0
@@ -349,7 +394,7 @@
             "path": "D:/laragon2/www/pos-saas-catering-codex-cert-v2",
             "branch": "(detached)",
             "head": "ec09b6a6",
-            "behind_prod": 1567,
+            "behind_prod": 1611,
             "ahead_of_prod": 0,
             "last_commit": "2026-08-22\u00b7KASHIF-LEGACY-ALIGN-5/6: Complimentary in one click, and a bill you can read",
             "uncommitted_files": 1
@@ -358,7 +403,7 @@
             "path": "D:/laragon2/www/pos-saas-catering-parity",
             "branch": "feat/catering-operator-completion-v1",
             "head": "008ba947",
-            "behind_prod": 1587,
+            "behind_prod": 1631,
             "ahead_of_prod": 4,
             "last_commit": "2026-08-22\u00b7CATERING: keep event create and edit inside the operator workspace",
             "uncommitted_files": 0
@@ -367,7 +412,7 @@
             "path": "D:/laragon2/www/pos-saas-catering-catalogue",
             "branch": "data/kashif-catalogue-prep-v1",
             "head": "73807eb9",
-            "behind_prod": 1590,
+            "behind_prod": 1634,
             "ahead_of_prod": 1,
             "last_commit": "2026-08-21\u00b7CATERING: transcribe the Kashif catalogue without inventing prices",
             "uncommitted_files": 0
@@ -376,7 +421,7 @@
             "path": "D:/laragon2/www/pos-saas-catering-codex-product",
             "branch": "audit/catering-product-completeness-v1",
             "head": "ef184b6a",
-            "behind_prod": 1636,
+            "behind_prod": 1680,
             "ahead_of_prod": 18,
             "last_commit": "2026-08-21\u00b7AUDIT: assess Catering product completeness",
             "uncommitted_files": 0
@@ -385,7 +430,7 @@
             "path": "D:/laragon2/www/pos-saas-catering-codex",
             "branch": "audit/catering-e2e-qa-v1",
             "head": "f8fa2205",
-            "behind_prod": 1636,
+            "behind_prod": 1680,
             "ahead_of_prod": 13,
             "last_commit": "2026-08-20\u00b7DOCS: preserve independent Catering architecture audit",
             "uncommitted_files": 0
@@ -394,7 +439,7 @@
             "path": "D:/laragon2/www/pos-saas-catering-codex-cert",
             "branch": "audit/catering-rate-impact-cert-v1",
             "head": "55ad8d5e",
-            "behind_prod": 1636,
+            "behind_prod": 1680,
             "ahead_of_prod": 17,
             "last_commit": "2026-08-20\u00b7TEST: expose Catering draft writer send races",
             "uncommitted_files": 0
@@ -403,7 +448,7 @@
             "path": "D:/laragon2/www/pos-saas-cloud",
             "branch": "feat/cloud-billing-onboarding-v1",
             "head": "9c30ea46",
-            "behind_prod": 1702,
+            "behind_prod": 1746,
             "ahead_of_prod": 8,
             "last_commit": "2026-08-15\u00b7CLOUD-BILLING E2E: real monthly + yearly signup lifecycle (throwaway tenants)",
             "uncommitted_files": 0
@@ -413,139 +458,139 @@
         {
             "file": "docs/plans/bill-date-filter-2026-11-10.md",
             "title": "BILL-DATE-FILTER-1 \u2014 Supplier Invoices list: From / To + Today / Yesterday (10 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/bill-preview-wrong-print-2026-09-14.md",
             "title": "BILL-PREVIEW-WRONG-PRINT-1 \u2014 table ka bill preview hota hai, magar chhapta koi aur order hai",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/billing-date-keep-2026-10-31.md",
             "title": "BILLING-DATE-KEEP-1 \u2014 paying an invoice never pulls the subscription end date back (31 Oct 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/cash-book-report-2026-10-10.md",
             "title": "CASH-BOOK-REPORT-1 \u2014 Cash Book report: kitna aaya, kitna gaya, kis cash/bank me, tareekh-war",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/category-parent-guard-2026-10-21.md",
             "title": "CATEGORY-PARENT-GUARD-1 \u2014 a category can never sit inside its own sub-category (21 Oct 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/catering-product-model-fix-2026-08-15.md",
             "title": "Catering product model \u2014 what is wrong, and the work to fix it",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/catering-restore-in-place-2026-10-31.md",
             "title": "CATERING-RESTORE-IN-PLACE-1 \u2014 Restore dabane par wohi purani quotation wapas aaye (31 Oct 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/catering-send-language-2026-11-11.md",
             "title": "CATERING-SEND-LANGUAGE-1 \u2014 \"Send to network\" chuni hui zubaan me chhape (11 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/catering-simplify-2026-10-27.md",
             "title": "CATERING-SIMPLIFY-1 \u2014 one place to price and edit a catering dish (27 Oct 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/catering-venue-totals-2026-11-27.md",
             "title": "VENUE-LIMIT-200-1 + CATERING-TOTALS-ORDER-1 \u2014 longer venue, Total before Discount (27 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/chart-seeder-keep-names-2026-11-09.md",
             "title": "CHART-SEEDER-KEEP-NAMES-1 \u2014 a deploy no longer renames a tenant's built-in accounts (9 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/cloud-onboarding-billing-email-2026-08-14.md",
             "title": "Cloud Self-Signup, Billing, Payment & Email \u2014 Research + Plan",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/commercial-rate-picker-2026-10-26.md",
             "title": "Commercial rate material picker (COMMERCIAL-RATE-PICKER-1) \u2014 26 Oct 2026",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/cost-block-clarity-2026-11-05.md",
             "title": "COST-BLOCK-CLARITY-1 \u2014 a clearer cost-block area on the dish form (5 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/dashboard-cards-when-used-2026-11-02.md",
             "title": "DASHBOARD-CARDS-WHEN-USED-1 \u2014 Tax and Expiry cards only where they mean something; how the 1% bills (2 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/dashboard-cash-returns-2026-12-05.md",
             "title": "DASHBOARD-CASH-RETURNS-1 \u2014 Cash / Card tiles and Top 5 keep a partly returned bill (5 Dec 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/dashboard-operating-business-date-2026-09-06.md",
             "title": "Dashboard ka \"Aaj\" \u2014 khuli shift ka business date",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/dashboard-seven-day-population-2026-09-02.md",
             "title": "Two order counts on one dashboard \u2014 research",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/deal-split-report-2026-11-08.md",
             "title": "DEAL-SPLIT-REPORT-1 \u2014 a deal's money shown under the items inside it (8 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/deals-as-their-own-report-heads-2026-09-02.md",
             "title": "Deals belong under their own heads \u2014 research",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/edge-0.8.3-release-contents-2026-11-16.md",
             "title": "Edge 0.8.3 \u2014 release contents (preparation only, 16 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/edge-0.9-auto-takeover-and-counter-self-service-2026-11-21.md",
             "title": "Edge 0.9 \u2014 lead decisions: optional Automatic Offline Takeover + self-service Offline Counter (21 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/edge-0.9-continuity-design.md",
             "title": "Edge 0.9 \u2014 shift / order continuity (stream A): design note and financial invariants",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/edge-0.9-impact-map-2026-11-21.md",
             "title": "Edge 0.9 \u2014 impact map, stream ownership and cross-stream contracts (Checkpoint 1, 21 Nov 2026)",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         },
         {
             "file": "docs/plans/edge-0.9-production-cloud-plan-2026-11-23.md",
             "title": "Edge 0.9: production Cloud delta (5 master + 1 tenant migrations). PLAN FOR OWNER APPROVAL",
-            "modified": "2026-12-10"
+            "modified": "2026-12-11"
         }
     ],
-    "git": "67679d2c",
+    "git": "41ec0a0e",
     "source": {
-        "tenant_db": "pos_test_tenant_dayno_map",
-        "master_db": "pos_test_master_dayno"
+        "tenant_db": "pos_test_tenant_pgx",
+        "master_db": "pos_test_master_pgx"
     },
     "counts": {
-        "tables": 251,
+        "tables": 250,
         "foreign_keys": 441,
         "inferred_links": 263,
-        "screens": 762
+        "screens": 765
     },
     "tables": [
         {
@@ -1132,6 +1177,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -1180,7 +1237,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 40
+            "used_by_count": 43
         },
         {
             "name": "branches",
@@ -1220,7 +1277,8 @@
                 "edge_auto_takeover_enabled tinyint(1)",
                 "edge_auto_takeover_after_seconds smallint unsigned",
                 "edge_auto_takeover_set_by_user_id bigint unsigned",
-                "edge_auto_takeover_set_at timestamp"
+                "edge_auto_takeover_set_at timestamp",
+                "edge_alert_emails varchar(500)"
             ],
             "fk_out": [],
             "inferred_out": [
@@ -1561,10 +1619,6 @@
                     "col": "branch_id"
                 },
                 {
-                    "table": "order_day_counters",
-                    "col": "branch_id"
-                },
-                {
                     "table": "print_agent_commands",
                     "col": "branch_id"
                 },
@@ -1755,6 +1809,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "model Branch"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "model Branch"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "model Branch"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "model Branch"
                 },
                 {
@@ -3602,7 +3668,7 @@
                     "why": "model Branch"
                 }
             ],
-            "used_by_count": 491
+            "used_by_count": 494
         },
         {
             "name": "cache",
@@ -4611,6 +4677,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -5031,7 +5109,7 @@
                     "why": "model Category"
                 }
             ],
-            "used_by_count": 110
+            "used_by_count": 113
         },
         {
             "name": "category_printer_mappings",
@@ -5093,6 +5171,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -5212,7 +5302,7 @@
                     "why": "via CateringPrinterRoutingService"
                 }
             ],
-            "used_by_count": 34
+            "used_by_count": 37
         },
         {
             "name": "category_translations",
@@ -9414,6 +9504,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -9494,7 +9596,7 @@
                     "why": "via DealSplit"
                 }
             ],
-            "used_by_count": 25
+            "used_by_count": 28
         },
         {
             "name": "combo_modifier_group",
@@ -9623,6 +9725,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -9922,7 +10036,7 @@
                     "why": "model Combo"
                 }
             ],
-            "used_by_count": 79
+            "used_by_count": 82
         },
         {
             "name": "currencies",
@@ -10068,6 +10182,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -10223,7 +10349,7 @@
                     "why": "model Currency"
                 }
             ],
-            "used_by_count": 66
+            "used_by_count": 69
         },
         {
             "name": "currency_denominations",
@@ -10276,6 +10402,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -10347,7 +10485,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 22
+            "used_by_count": 25
         },
         {
             "name": "customer_addresses",
@@ -10394,6 +10532,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -10445,7 +10595,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "customer_ledgers",
@@ -10857,6 +11007,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -10905,7 +11067,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "customers",
@@ -11092,6 +11254,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -11447,7 +11621,7 @@
                     "why": "model Customer"
                 }
             ],
-            "used_by_count": 116
+            "used_by_count": 119
         },
         {
             "name": "daily_closings",
@@ -11617,6 +11791,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -11792,7 +11978,7 @@
                     "why": "model DeliveryChannel"
                 }
             ],
-            "used_by_count": 48
+            "used_by_count": 51
         },
         {
             "name": "delivery_fee_bands",
@@ -11930,6 +12116,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -12117,7 +12315,7 @@
                     "why": "model DeliveryRider"
                 }
             ],
-            "used_by_count": 51
+            "used_by_count": 54
         },
         {
             "name": "delivery_zone_places",
@@ -13986,14 +14184,27 @@
                 "fenced_at timestamp",
                 "released_at timestamp",
                 "release_reason varchar(255)",
+                "edge_health varchar(10)",
+                "edge_health_reason varchar(190)",
+                "edge_health_at timestamp",
+                "detached_at timestamp",
+                "detached_by_user_id bigint unsigned",
+                "detach_reason varchar(190)",
                 "created_at timestamp",
-                "updated_at timestamp"
+                "updated_at timestamp",
+                "alert_state varchar(20)",
+                "alert_sent_at timestamp",
+                "alert_episode_started_at timestamp"
             ],
             "fk_out": [],
             "inferred_out": [
                 {
                     "col": "branch_id",
                     "table": "branches"
+                },
+                {
+                    "col": "detached_by_user_id",
+                    "table": "users"
                 }
             ],
             "domain": "Edge (offline)",
@@ -14002,8 +14213,89 @@
             "models": [
                 "EdgeBranchAuthorityLease"
             ],
-            "used_by": [],
-            "used_by_count": 0
+            "used_by": [
+                {
+                    "route": "tenant.offline-edge.security",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.pairing-code.cancel",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.devices.revoke",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.setup-code.cancel",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.auto-takeover",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.counter-install.setup",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.counter-install.my-enrollment",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.index",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.download",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.pairing-code.generate",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.setup-code.generate",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.devices.update-now",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.devices.maintenance-window",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.counter-setup",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.phone",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.counter-install",
+                    "why": "model EdgeBranchAuthorityLease"
+                },
+                {
+                    "route": "tenant.offline-edge.branch.ca",
+                    "why": "model EdgeBranchAuthorityLease"
+                }
+            ],
+            "used_by_count": 20
         },
         {
             "name": "edge_inbound_purchase_return_ingestions",
@@ -14188,6 +14480,18 @@
                     "why": "via EdgeSwitchoverReportService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeSwitchoverReportService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeSwitchoverReportService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeSwitchoverReportService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeSwitchoverReportService"
                 },
@@ -14236,7 +14540,7 @@
                     "why": "via EdgeSwitchoverReportService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "edge_inbound_supplier_finance_ingestions",
@@ -17184,6 +17488,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -17328,7 +17644,7 @@
                     "why": "via ManagerApprovalService"
                 }
             ],
-            "used_by_count": 41
+            "used_by_count": 44
         },
         {
             "name": "manufacturing_bom_lines",
@@ -18937,6 +19253,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -19037,7 +19365,7 @@
                     "why": "via ManagerApprovalService"
                 }
             ],
-            "used_by_count": 30
+            "used_by_count": 33
         },
         {
             "name": "model_has_roles",
@@ -19086,6 +19414,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -19186,7 +19526,7 @@
                     "why": "via ManagerApprovalService"
                 }
             ],
-            "used_by_count": 30
+            "used_by_count": 33
         },
         {
             "name": "modifier_groups",
@@ -19253,6 +19593,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -19432,7 +19784,7 @@
                     "why": "model ModifierGroup"
                 }
             ],
-            "used_by_count": 49
+            "used_by_count": 52
         },
         {
             "name": "modifiers",
@@ -19495,6 +19847,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -19714,7 +20078,7 @@
                     "why": "model Modifier"
                 }
             ],
-            "used_by_count": 59
+            "used_by_count": 62
         },
         {
             "name": "opening_balance_batches",
@@ -19862,109 +20226,6 @@
             ],
             "used_by": [],
             "used_by_count": 0
-        },
-        {
-            "name": "order_day_counters",
-            "side": "tenant",
-            "columns": [
-                "id bigint unsigned",
-                "branch_id bigint unsigned",
-                "order_type varchar(20)",
-                "number_day date",
-                "last_no int unsigned",
-                "created_at timestamp",
-                "updated_at timestamp"
-            ],
-            "fk_out": [],
-            "inferred_out": [
-                {
-                    "col": "branch_id",
-                    "table": "branches"
-                }
-            ],
-            "domain": "Sales & POS",
-            "fk_in": [],
-            "inferred_in": [],
-            "models": [],
-            "used_by": [
-                {
-                    "route": "tenant.pos.store",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.pos.printing.retry",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.sales-orders.index",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.sales-orders.create",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.sales-orders.store",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.sales-orders.show",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.sales-orders.rider.update",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.sales-orders.cancel",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.held-sales.index",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.held-sales.create",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.held-sales.store",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.held-sales.cancel",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.held-sales.reattach-table",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.api.pos.held-sales",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.api.pos.table-sessions",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.api.pos.table-sessions.open-orders",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.printing.layouts.index",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.printing.layouts.store",
-                    "why": "via OrderDayNumberService"
-                },
-                {
-                    "route": "tenant.printing.layouts.preview",
-                    "why": "via OrderDayNumberService"
-                }
-            ],
-            "used_by_count": 19
         },
         {
             "name": "password_reset_tokens",
@@ -20139,6 +20400,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -20362,7 +20635,7 @@
                     "why": "model PaymentMethod"
                 }
             ],
-            "used_by_count": 83
+            "used_by_count": 86
         },
         {
             "name": "permissions",
@@ -21538,6 +21811,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -21942,7 +22227,7 @@
                     "why": "model Printer"
                 }
             ],
-            "used_by_count": 106
+            "used_by_count": 109
         },
         {
             "name": "product_barcodes",
@@ -21995,6 +22280,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -22206,7 +22503,7 @@
                     "why": "model ProductBarcode"
                 }
             ],
-            "used_by_count": 57
+            "used_by_count": 60
         },
         {
             "name": "product_branch_prices",
@@ -22265,6 +22562,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -22396,7 +22705,7 @@
                     "why": "via BarcodeLookupService"
                 }
             ],
-            "used_by_count": 37
+            "used_by_count": 40
         },
         {
             "name": "product_modifier_group",
@@ -22448,6 +22757,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -22496,7 +22817,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "product_pack_units",
@@ -23247,6 +23568,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -23719,7 +24052,7 @@
                     "why": "via ConsumptionPostingService"
                 }
             ],
-            "used_by_count": 123
+            "used_by_count": 126
         },
         {
             "name": "production_orders",
@@ -24499,6 +24832,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -25822,7 +26167,7 @@
                     "why": "model Product"
                 }
             ],
-            "used_by_count": 363
+            "used_by_count": 366
         },
         {
             "name": "promotion_targets",
@@ -25876,6 +26221,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -25924,7 +26281,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "promotions",
@@ -25995,6 +26352,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -26106,7 +26475,7 @@
                     "why": "model Promotion"
                 }
             ],
-            "used_by_count": 32
+            "used_by_count": 35
         },
         {
             "name": "purchase_bill_lines",
@@ -27637,7 +28006,6 @@
                 "show_order_note tinyint(1)",
                 "show_deal_as_heading tinyint(1)",
                 "show_cancel_cross tinyint(1)",
-                "show_day_no tinyint(1)",
                 "is_active tinyint(1)",
                 "created_at timestamp",
                 "updated_at timestamp",
@@ -27769,6 +28137,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -28036,7 +28416,7 @@
                     "why": "via PrintJobService"
                 }
             ],
-            "used_by_count": 94
+            "used_by_count": 97
         },
         {
             "name": "recipe_consumptions",
@@ -28191,6 +28571,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -28339,7 +28731,7 @@
                     "why": "via ProductWorkspace"
                 }
             ],
-            "used_by_count": 42
+            "used_by_count": 45
         },
         {
             "name": "recipes",
@@ -28522,6 +28914,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -28713,7 +29117,7 @@
                     "why": "via ProductWorkspace"
                 }
             ],
-            "used_by_count": 79
+            "used_by_count": 82
         },
         {
             "name": "report_schedule_runs",
@@ -29065,6 +29469,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -29209,7 +29625,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 64
+            "used_by_count": 67
         },
         {
             "name": "restaurant_table_sessions",
@@ -29645,6 +30061,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -29901,7 +30329,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 92
+            "used_by_count": 95
         },
         {
             "name": "restaurant_waiters",
@@ -30052,6 +30480,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -30243,7 +30683,7 @@
                     "why": "DB::table"
                 }
             ],
-            "used_by_count": 75
+            "used_by_count": 78
         },
         {
             "name": "role_has_permissions",
@@ -30288,6 +30728,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -30339,7 +30791,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "roles",
@@ -30400,6 +30852,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -30448,7 +30912,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "sale_payments",
@@ -31444,9 +31908,7 @@
                 "edge_operational_stock_posted tinyint(1)",
                 "web_order_key char(36)",
                 "web_token varchar(64)",
-                "web_meta json",
-                "day_no varchar(12)",
-                "day_no_date date"
+                "web_meta json"
             ],
             "fk_out": [
                 {
@@ -32590,6 +33052,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -32646,7 +33120,7 @@
                     "why": "model ServiceChargeSetting"
                 }
             ],
-            "used_by_count": 19
+            "used_by_count": 22
         },
         {
             "name": "sessions",
@@ -33028,31 +33502,43 @@
             "used_by": [
                 {
                     "route": "tenant.offline-edge.security",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.pairing-code.cancel",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.devices.revoke",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.setup-code.cancel",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeAlertWatchService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeAlertWatchService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.counter-install.setup",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.counter-install.my-enrollment",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.dashboard.catering-calendar",
@@ -33352,43 +33838,43 @@
                 },
                 {
                     "route": "tenant.offline-edge.index",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.download",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.pairing-code.generate",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.setup-code.generate",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.devices.update-now",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.devices.maintenance-window",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.counter-setup",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.phone",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.counter-install",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.offline-edge.branch.ca",
-                    "why": "via TenantClock"
+                    "why": "via EdgeAlertWatchService"
                 },
                 {
                     "route": "tenant.reports.analytics",
@@ -33483,7 +33969,7 @@
                     "why": "via TenantClock"
                 }
             ],
-            "used_by_count": 114
+            "used_by_count": 117
         },
         {
             "name": "stock_adjustment_lines",
@@ -36500,6 +36986,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -36636,7 +37134,7 @@
                     "why": "model TerminalPrinterSetting"
                 }
             ],
-            "used_by_count": 39
+            "used_by_count": 42
         },
         {
             "name": "terminal_user",
@@ -36894,6 +37392,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -37473,7 +37983,7 @@
                     "why": "model Terminal"
                 }
             ],
-            "used_by_count": 172
+            "used_by_count": 175
         },
         {
             "name": "unit_conversions",
@@ -37524,6 +38034,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -37591,7 +38113,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 21
+            "used_by_count": 24
         },
         {
             "name": "units",
@@ -37779,6 +38301,18 @@
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
                     "why": "via EdgeBootstrapService"
                 },
                 {
@@ -38574,7 +39108,7 @@
                     "why": "model Unit"
                 }
             ],
-            "used_by_count": 203
+            "used_by_count": 206
         },
         {
             "name": "user_printer_settings",
@@ -39041,6 +39575,10 @@
                     "col": "created_by_user_id"
                 },
                 {
+                    "table": "edge_branch_authority_leases",
+                    "col": "detached_by_user_id"
+                },
+                {
                     "table": "finished_good_receipts",
                     "col": "created_by_user_id"
                 },
@@ -39247,15 +39785,15 @@
                 },
                 {
                     "route": "tenant.offline-edge.security",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.pairing-code.cancel",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.devices.revoke",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.enrollment.issue",
@@ -39263,19 +39801,31 @@
                 },
                 {
                     "route": "tenant.offline-edge.setup-code.cancel",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.auto-takeover",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
+                },
+                {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "model User"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "model User"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.counter-install.setup",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.counter-install.my-enrollment",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.dashboard.catering-calendar",
@@ -39751,43 +40301,43 @@
                 },
                 {
                     "route": "tenant.offline-edge.index",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.download",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.pairing-code.generate",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.setup-code.generate",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.devices.update-now",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.devices.maintenance-window",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.counter-setup",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.phone",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.counter-install",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.offline-edge.branch.ca",
-                    "why": "via EdgeBootstrapService"
+                    "why": "model User"
                 },
                 {
                     "route": "tenant.reports.analytics",
@@ -39898,7 +40448,7 @@
                     "why": "via TenantClock"
                 }
             ],
-            "used_by_count": 187
+            "used_by_count": 190
         },
         {
             "name": "void_reasons",
@@ -40045,6 +40595,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -40181,7 +40743,7 @@
                     "why": "model VoidReason"
                 }
             ],
-            "used_by_count": 62
+            "used_by_count": 65
         },
         {
             "name": "web_branch_settings",
@@ -41348,6 +41910,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -41396,7 +41970,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "edge_bootstrap_snapshots",
@@ -41472,6 +42046,18 @@
                     "why": "via EdgeBootstrapService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgeBootstrapService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgeBootstrapService"
                 },
@@ -41520,7 +42106,7 @@
                     "why": "via EdgeBootstrapService"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "edge_branch_activations",
@@ -41699,6 +42285,18 @@
                     "why": "model EdgeDevice"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "model EdgeDevice"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "model EdgeDevice"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "model EdgeDevice"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "model EdgeDevice"
                 },
@@ -41747,7 +42345,7 @@
                     "why": "model EdgeDevice"
                 }
             ],
-            "used_by_count": 18
+            "used_by_count": 21
         },
         {
             "name": "edge_pairing_codes",
@@ -41821,6 +42419,18 @@
                     "why": "via SetupSessionService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via SetupSessionService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via SetupSessionService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via SetupSessionService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via SetupSessionService"
                 },
@@ -41869,7 +42479,7 @@
                     "why": "via SetupSessionService"
                 }
             ],
-            "used_by_count": 18
+            "used_by_count": 21
         },
         {
             "name": "edge_reconciliation_markers",
@@ -41930,6 +42540,18 @@
                     "why": "via EdgePairingService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgePairingService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgePairingService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgePairingService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgePairingService"
                 },
@@ -41978,7 +42600,7 @@
                     "why": "via EdgePairingService"
                 }
             ],
-            "used_by_count": 18
+            "used_by_count": 21
         },
         {
             "name": "edge_releases",
@@ -42042,6 +42664,18 @@
                     "why": "via ReleaseRegistry"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via ReleaseRegistry"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via ReleaseRegistry"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via ReleaseRegistry"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via ReleaseRegistry"
                 },
@@ -42090,7 +42724,7 @@
                     "why": "via ReleaseRegistry"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "edge_setup_sessions",
@@ -42164,6 +42798,18 @@
                     "why": "model EdgeSetupSession"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "model EdgeSetupSession"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "model EdgeSetupSession"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "model EdgeSetupSession"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "model EdgeSetupSession"
                 },
@@ -42212,7 +42858,7 @@
                     "why": "model EdgeSetupSession"
                 }
             ],
-            "used_by_count": 17
+            "used_by_count": 20
         },
         {
             "name": "failed_jobs",
@@ -42663,6 +43309,18 @@
                     "why": "via EdgePairingService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgePairingService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgePairingService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgePairingService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgePairingService"
                 },
@@ -42847,7 +43505,7 @@
                     "why": "via EdgePairingService"
                 }
             ],
-            "used_by_count": 81
+            "used_by_count": 84
         },
         {
             "name": "password_reset_tokens",
@@ -43165,6 +43823,18 @@
                     "why": "via EdgePairingService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgePairingService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgePairingService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgePairingService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgePairingService"
                 },
@@ -43213,7 +43883,7 @@
                     "why": "via EdgePairingService"
                 }
             ],
-            "used_by_count": 47
+            "used_by_count": 50
         },
         {
             "name": "plan_prices",
@@ -43494,6 +44164,18 @@
                     "why": "via EdgePairingService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via EdgePairingService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via EdgePairingService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via EdgePairingService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via EdgePairingService"
                 },
@@ -43558,7 +44240,7 @@
                     "why": "via EdgePairingService"
                 }
             ],
-            "used_by_count": 61
+            "used_by_count": 64
         },
         {
             "name": "platform_settings",
@@ -45934,6 +46616,18 @@
                     "why": "via SetupSessionService"
                 },
                 {
+                    "route": "tenant.offline-edge.detach",
+                    "why": "via SetupSessionService"
+                },
+                {
+                    "route": "tenant.offline-edge.reattach",
+                    "why": "via SetupSessionService"
+                },
+                {
+                    "route": "tenant.offline-edge.alert-email",
+                    "why": "via SetupSessionService"
+                },
+                {
                     "route": "tenant.offline-edge.counter-install.setup",
                     "why": "via SetupSessionService"
                 },
@@ -46558,7 +47252,7 @@
                     "why": "via TenantFeatures"
                 }
             ],
-            "used_by_count": 217
+            "used_by_count": 220
         },
         {
             "name": "users",
@@ -48446,6 +49140,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -48455,7 +49151,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -48498,8 +49193,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -48510,6 +49205,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -48519,7 +49216,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -48562,8 +49258,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -48574,6 +49270,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -48583,7 +49281,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -48626,8 +49323,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -48656,6 +49353,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -48665,7 +49364,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -48708,8 +49406,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -48720,6 +49418,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -48729,7 +49429,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -48772,8 +49471,203 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
+            ]
+        },
+        {
+            "route": "tenant.offline-edge.detach",
+            "uri": "/settings/offline-edge/branches/{branch}/detach",
+            "methods": "POST",
+            "controller": "OfflineEdgeController@detach",
+            "group": "tenant.offline-edge",
+            "tables": [
+                "branches",
+                "edge_branch_authority_leases",
+                "users",
+                "edge_devices",
+                "edge_setup_sessions",
+                "edge_releases",
+                "edge_pairing_codes",
+                "tenants",
+                "edge_reconciliation_markers",
+                "modules",
+                "plans",
+                "plan_modules",
+                "edge_bootstrap_snapshots",
+                "edge_bootstrap_snapshot_sections",
+                "terminals",
+                "branch_user",
+                "restaurant_tables",
+                "printers",
+                "manager_pins",
+                "terminal_printer_settings",
+                "model_has_roles",
+                "role_has_permissions",
+                "model_has_permissions",
+                "modifier_groups",
+                "products",
+                "product_variants",
+                "recipes",
+                "recipe_ingredients",
+                "modifiers",
+                "customers",
+                "customer_addresses",
+                "combos",
+                "combo_components",
+                "unit_conversions",
+                "categories",
+                "units",
+                "product_barcodes",
+                "product_branch_prices",
+                "product_modifier_group",
+                "payment_methods",
+                "currencies",
+                "currency_denominations",
+                "restaurant_floors",
+                "restaurant_waiters",
+                "delivery_channels",
+                "delivery_riders",
+                "receipt_layout_settings",
+                "category_printer_mappings",
+                "service_charge_settings",
+                "void_reasons",
+                "promotions",
+                "promotion_targets",
+                "customer_uuid_aliases",
+                "roles",
+                "shifts",
+                "edge_inbound_sale_ingestions"
+            ]
+        },
+        {
+            "route": "tenant.offline-edge.reattach",
+            "uri": "/settings/offline-edge/branches/{branch}/reattach",
+            "methods": "POST",
+            "controller": "OfflineEdgeController@reattach",
+            "group": "tenant.offline-edge",
+            "tables": [
+                "branches",
+                "edge_branch_authority_leases",
+                "users",
+                "edge_devices",
+                "edge_setup_sessions",
+                "edge_releases",
+                "edge_pairing_codes",
+                "tenants",
+                "edge_reconciliation_markers",
+                "modules",
+                "plans",
+                "plan_modules",
+                "edge_bootstrap_snapshots",
+                "edge_bootstrap_snapshot_sections",
+                "terminals",
+                "branch_user",
+                "restaurant_tables",
+                "printers",
+                "manager_pins",
+                "terminal_printer_settings",
+                "model_has_roles",
+                "role_has_permissions",
+                "model_has_permissions",
+                "modifier_groups",
+                "products",
+                "product_variants",
+                "recipes",
+                "recipe_ingredients",
+                "modifiers",
+                "customers",
+                "customer_addresses",
+                "combos",
+                "combo_components",
+                "unit_conversions",
+                "categories",
+                "units",
+                "product_barcodes",
+                "product_branch_prices",
+                "product_modifier_group",
+                "payment_methods",
+                "currencies",
+                "currency_denominations",
+                "restaurant_floors",
+                "restaurant_waiters",
+                "delivery_channels",
+                "delivery_riders",
+                "receipt_layout_settings",
+                "category_printer_mappings",
+                "service_charge_settings",
+                "void_reasons",
+                "promotions",
+                "promotion_targets",
+                "customer_uuid_aliases",
+                "roles",
+                "shifts",
+                "edge_inbound_sale_ingestions"
+            ]
+        },
+        {
+            "route": "tenant.offline-edge.alert-email",
+            "uri": "/settings/offline-edge/branches/{branch}/alert-email",
+            "methods": "POST",
+            "controller": "OfflineEdgeController@alertEmail",
+            "group": "tenant.offline-edge",
+            "tables": [
+                "branches",
+                "edge_branch_authority_leases",
+                "users",
+                "edge_devices",
+                "edge_setup_sessions",
+                "edge_releases",
+                "edge_pairing_codes",
+                "tenants",
+                "edge_reconciliation_markers",
+                "modules",
+                "plans",
+                "plan_modules",
+                "edge_bootstrap_snapshots",
+                "edge_bootstrap_snapshot_sections",
+                "terminals",
+                "branch_user",
+                "restaurant_tables",
+                "printers",
+                "manager_pins",
+                "terminal_printer_settings",
+                "model_has_roles",
+                "role_has_permissions",
+                "model_has_permissions",
+                "modifier_groups",
+                "products",
+                "product_variants",
+                "recipes",
+                "recipe_ingredients",
+                "modifiers",
+                "customers",
+                "customer_addresses",
+                "combos",
+                "combo_components",
+                "unit_conversions",
+                "categories",
+                "units",
+                "product_barcodes",
+                "product_branch_prices",
+                "product_modifier_group",
+                "payment_methods",
+                "currencies",
+                "currency_denominations",
+                "restaurant_floors",
+                "restaurant_waiters",
+                "delivery_channels",
+                "delivery_riders",
+                "receipt_layout_settings",
+                "category_printer_mappings",
+                "service_charge_settings",
+                "void_reasons",
+                "promotions",
+                "promotion_targets",
+                "customer_uuid_aliases",
+                "roles",
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -48784,6 +49678,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -48793,7 +49689,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -48836,8 +49731,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -48848,6 +49743,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -48857,7 +49754,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -48900,8 +49796,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -52978,7 +53874,6 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
-                "order_day_counters",
                 "units"
             ]
         },
@@ -53019,7 +53914,6 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
-                "order_day_counters",
                 "units"
             ]
         },
@@ -53207,7 +54101,6 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
-                "order_day_counters",
                 "units"
             ]
         },
@@ -53248,7 +54141,6 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
-                "order_day_counters",
                 "units"
             ]
         },
@@ -53289,7 +54181,6 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
-                "order_day_counters",
                 "units"
             ]
         },
@@ -53330,7 +54221,6 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
-                "order_day_counters",
                 "units"
             ]
         },
@@ -53371,7 +54261,6 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
-                "order_day_counters",
                 "units"
             ]
         },
@@ -53412,7 +54301,6 @@
                 "sales_order_line_cancellations",
                 "void_reasons",
                 "product_pack_units",
-                "order_day_counters",
                 "units"
             ]
         },
@@ -54137,8 +55025,7 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units",
-                "order_day_counters"
+                "units"
             ]
         },
         {
@@ -54167,8 +55054,7 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units",
-                "order_day_counters"
+                "units"
             ]
         },
         {
@@ -54197,8 +55083,7 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units",
-                "order_day_counters"
+                "units"
             ]
         },
         {
@@ -54227,8 +55112,7 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units",
-                "order_day_counters"
+                "units"
             ]
         },
         {
@@ -54257,8 +55141,7 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units",
-                "order_day_counters"
+                "units"
             ]
         },
         {
@@ -54287,8 +55170,7 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units",
-                "order_day_counters"
+                "units"
             ]
         },
         {
@@ -54317,8 +55199,7 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units",
-                "order_day_counters"
+                "units"
             ]
         },
         {
@@ -54653,8 +55534,7 @@
                 "shifts",
                 "product_pack_units",
                 "stock_balances",
-                "units",
-                "order_day_counters"
+                "units"
             ]
         },
         {
@@ -55123,8 +56003,7 @@
                 "branches",
                 "receipt_layout_settings",
                 "sales_orders",
-                "combos",
-                "order_day_counters"
+                "combos"
             ]
         },
         {
@@ -55137,8 +56016,7 @@
                 "branches",
                 "receipt_layout_settings",
                 "sales_orders",
-                "combos",
-                "order_day_counters"
+                "combos"
             ]
         },
         {
@@ -55151,8 +56029,7 @@
                 "branches",
                 "receipt_layout_settings",
                 "sales_orders",
-                "combos",
-                "order_day_counters"
+                "combos"
             ]
         },
         {
@@ -55515,6 +56392,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -55524,7 +56403,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -55567,8 +56445,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -55579,6 +56457,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -55588,7 +56468,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -55631,8 +56510,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -55643,6 +56522,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -55652,7 +56533,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -55695,8 +56575,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -55707,6 +56587,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -55716,7 +56598,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -55759,8 +56640,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -55771,6 +56652,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -55780,7 +56663,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -55823,8 +56705,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -55835,6 +56717,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -55844,7 +56728,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -55887,8 +56770,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -55899,6 +56782,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -55908,7 +56793,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -55951,8 +56835,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -55963,6 +56847,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -55972,7 +56858,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -56015,8 +56900,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -56027,6 +56912,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -56036,7 +56923,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -56079,8 +56965,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
@@ -56091,6 +56977,8 @@
             "group": "tenant.offline-edge",
             "tables": [
                 "branches",
+                "edge_branch_authority_leases",
+                "users",
                 "edge_devices",
                 "edge_setup_sessions",
                 "edge_releases",
@@ -56100,7 +56988,6 @@
                 "modules",
                 "plans",
                 "plan_modules",
-                "users",
                 "edge_bootstrap_snapshots",
                 "edge_bootstrap_snapshot_sections",
                 "terminals",
@@ -56143,8 +57030,8 @@
                 "promotion_targets",
                 "customer_uuid_aliases",
                 "roles",
-                "edge_inbound_sale_ingestions",
-                "shifts"
+                "shifts",
+                "edge_inbound_sale_ingestions"
             ]
         },
         {
