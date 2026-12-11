@@ -149,6 +149,10 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // "Branch Server is repairing itself" notice built from the state file - never a 500 or a stack. Null = normal handling
         // (Cloud, other paths, genuine SQL errors).
         $exceptions->render(fn (\Throwable $e, \Illuminate\Http\Request $request) => \App\Services\Edge\SelfHeal\EdgeLocalRepairNotice::respond($e, $request));
+        // PAGE-EXPIRED-1: a stale token (419) on the login form opens the dashboard when the first press already signed
+        // in, else the login page with a message; on website checkout it hands the page a fresh token to send the same
+        // order again. Null for every other 419 = Laravel's normal answer.
+        $exceptions->render(fn (\Throwable $e, \Illuminate\Http\Request $request) => \App\Support\PageExpired::respond($e, $request));
     })->create();
 
 // P4 WINDOWS APPLIANCE — configuration storage OUTSIDE the versioned runtime. The appliance launcher (and the

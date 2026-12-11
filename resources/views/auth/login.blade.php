@@ -16,7 +16,7 @@
                             </a>
                         </div>
 
-                        <form method="POST" action="{{ url('/login') }}">
+                        <form method="POST" action="{{ url('/login') }}" id="loginForm">
                             @csrf
 
                             <div class="card">
@@ -89,6 +89,26 @@
                                 </div>
                             </div>
                         </form>
+                        <script>
+                            // PAGE-EXPIRED-1: one press signs in. A second press (or Enter) while the dashboard loads used to
+                            // send the old token and show "Page Expired" although the user was already signed in.
+                            (function () {
+                                var form = document.getElementById('loginForm');
+                                if (!form) { return; }
+                                var btn = form.querySelector('button[type=submit]');
+                                var label = btn ? btn.innerHTML : '';
+                                form.addEventListener('submit', function (e) {
+                                    if (form.getAttribute('data-sent') === '1') { e.preventDefault(); return; }
+                                    form.setAttribute('data-sent', '1');
+                                    if (btn) { btn.disabled = true; btn.textContent = @json(__('auth.signing_in')); }
+                                });
+                                // Back to this page from the browser history: the button works again.
+                                window.addEventListener('pageshow', function () {
+                                    form.removeAttribute('data-sent');
+                                    if (btn) { btn.disabled = false; btn.innerHTML = label; }
+                                });
+                            })();
+                        </script>
                     </div>
 
                     <div class="my-4 d-flex justify-content-center align-items-center copyright-text">
