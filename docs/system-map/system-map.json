@@ -1,5 +1,5 @@
 {
-    "built_at": "2026-12-11T18:06:42+00:00",
+    "built_at": "2026-12-11T18:24:23+00:00",
     "prod_branch": "feat/14d-2-plan-upgrade-requests",
     "prod_branch_head": "39c25370",
     "work": [
@@ -51,11 +51,11 @@
         {
             "path": "D:/laragon2/www/pos-saas-pageexpired",
             "branch": "feat/page-expired-1-20261211",
-            "head": "39c25370",
+            "head": "41ec0a0e",
             "behind_prod": 0,
-            "ahead_of_prod": 0,
-            "last_commit": "2026-12-11\u00b7Merge E10-HEAL: Branch Server self-heal, Cloud side (health heartbeat, Detach/Re-attach, status line, email alert, returnable delta)",
-            "uncommitted_files": 5
+            "ahead_of_prod": 1,
+            "last_commit": "2026-12-11\u00b7PAGE-EXPIRED-1: a second press on Sign In opens the dashboard; website checkout retries with a fresh token",
+            "uncommitted_files": 3
         },
         {
             "path": "D:/laragon2/www/pos-saas-dayno",
@@ -581,7 +581,7 @@
             "modified": "2026-12-11"
         }
     ],
-    "git": "39c25370",
+    "git": "41ec0a0e",
     "source": {
         "tenant_db": "pos_test_tenant_pgx",
         "master_db": "pos_test_master_pgx"

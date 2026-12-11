@@ -37,7 +37,9 @@ final class PageExpired
                 ->withInput($request->only('email'));
         }
 
-        if ($request->routeIs('website.order.checkout')) {
+        // Both doors to the same checkout: the POS subdomain's /order page and the restaurant's own domain (where nearly
+        // every real order comes from).
+        if ($request->routeIs('website.order.checkout', 'website.domain.checkout')) {
             return response()->json([
                 'message' => 'This page was open for a long time. Please tap Place order again.',
                 'token' => $request->session()->token(),

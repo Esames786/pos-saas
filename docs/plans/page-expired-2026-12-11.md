@@ -33,7 +33,10 @@ No new screen, route, table, permission or Master switch; all tenants and Master
 
 ## Impact (system map)
 
-- **Routes:** `tenant.login.post`, `central.login.post`, `website.order.checkout` (only their 419 answer).
+- **Routes:** `tenant.login.post`, `central.login.post`, `website.order.checkout` (POS subdomain `/order`) and
+  `website.domain.checkout` (the restaurant's own domain) — only their 419 answer.
+  _First deploy (`4d18eb94`) covered only `website.order.checkout`; the live check on the restaurant's own domain still
+  answered "CSRF token mismatch." → follow-up adds `website.domain.checkout` + a test on an own-domain host._
   Pages: `tenant.login` / `central.login` (button), `website.order` + website-domain home (order page script).
 - **Tables:** none written by the change. `sessions` is read as before.
 - **Tests:** new `tests/MySql/PageExpiredMySqlTest.php` (CSRF check really ON: Laravel skips it in tests, so the test
