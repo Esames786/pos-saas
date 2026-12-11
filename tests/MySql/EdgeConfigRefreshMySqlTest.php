@@ -632,6 +632,104 @@ class EdgeConfigRefreshMySqlTest extends MySqlTenantTestCase
         $this->assertSame('Burger', $conn->table('products')->where('id', $this->ids['burger'])->value('name'), 'earlier sections rolled back too');
     }
 
+    /**
+     * EDGE-DEALS-MENU-COPY-1 (11 Dec 2026, a live branch whose Branch Server held NO deal: all its deals were "all branches" and
+     * carried a side hidden from the grid). The REAL buildSections → the REAL importer (foreign keys ON) → the REAL offline
+     * cashier menu:
+     *  - an all-branch deal, filed under an INACTIVE category, whose rice side is hidden from the grid, arrives whole and is
+     *    offered offline; the side is no tile;
+     *  - an active category under an inactive parent brings the parent along (the FK);
+     *  - a product filed under the OTHER branch's category arrives uncategorised and hidden — the Online POS of this branch
+     *    never shows it either; the other branch's deal, its category and a printer mapping for that category stay away.
+     * Before the fix the deal never shipped, and either category case failed the whole refresh on the foreign keys.
+     */
+    public function test_all_branch_deals_with_hidden_sides_and_foreign_categories_import_and_are_offered_offline(): void
+    {
+        $i = $this->ids;
+        $t = fn () => ['created_at' => now(), 'updated_at' => now()];
+        $n = [];
+        $v2 = $this->cloudPackage(2, 'snap-deals', function ($c) use ($i, $t, &$n) {
+            $n['oldCat'] = $c->table('categories')->insertGetId(['name' => 'Old Deals', 'code' => 'OLDD', 'slug' => 'old-deals', 'is_active' => 0, 'sort_order' => 9] + $t());
+            $n['parentOff'] = $c->table('categories')->insertGetId(['name' => 'Rice', 'code' => 'RICE', 'slug' => 'rice', 'is_active' => 0, 'sort_order' => 3] + $t());
+            $n['childOn'] = $c->table('categories')->insertGetId(['name' => 'Pulao', 'code' => 'PULAO', 'slug' => 'pulao', 'parent_id' => $n['parentOff'], 'is_active' => 1, 'sort_order' => 1] + $t());
+            $n['catB'] = $c->table('categories')->insertGetId(['name' => 'B Only', 'code' => 'BONLY', 'slug' => 'b-only', 'branch_id' => $this->branchB, 'is_active' => 1, 'sort_order' => 2] + $t());
+            $n['rice'] = $c->table('products')->insertGetId(['category_id' => $n['childOn'], 'unit_id' => $i['ea'], 'sku' => 'DRICE', 'name' => 'Deal Rice', 'slug' => 'deal-rice', 'product_type' => 'simple', 'is_sellable' => 1, 'is_pos_visible' => 0, 'is_stock_tracked' => 0, 'default_selling_price' => 0, 'status' => 'active'] + $t());
+            $n['riceVar'] = $c->table('product_variants')->insertGetId(['product_id' => $n['rice'], 'sku' => 'DRICE-1', 'name' => 'Deal Rice', 'selling_price' => 0, 'is_default' => 1, 'is_active' => 1] + $t());
+            $n['bread'] = $c->table('products')->insertGetId(['category_id' => $n['catB'], 'unit_id' => $i['ea'], 'sku' => 'BBREAD', 'name' => 'B Bread', 'slug' => 'b-bread', 'product_type' => 'simple', 'is_sellable' => 1, 'is_pos_visible' => 1, 'is_stock_tracked' => 0, 'default_selling_price' => 30, 'status' => 'active'] + $t());
+            $n['deal'] = $c->table('combos')->insertGetId(['branch_id' => null, 'category_id' => $n['oldCat'], 'code' => 'FAM', 'name' => 'Family Deal', 'price' => 900, 'sort_order' => 2, 'status' => 'active'] + $t());
+            $c->table('combo_components')->insert([
+                ['combo_id' => $n['deal'], 'product_id' => $i['burger'], 'product_variant_id' => null, 'quantity' => 2, 'sort_order' => 1] + $t(),
+                ['combo_id' => $n['deal'], 'product_id' => $n['rice'], 'product_variant_id' => $n['riceVar'], 'quantity' => 1, 'sort_order' => 2] + $t(),
+            ]);
+            $n['dealB'] = $c->table('combos')->insertGetId(['branch_id' => $this->branchB, 'code' => 'BDEAL', 'name' => 'B Deal', 'price' => 100, 'sort_order' => 3, 'status' => 'active'] + $t());
+            $c->table('combo_components')->insert(['combo_id' => $n['dealB'], 'product_id' => $i['cola'], 'quantity' => 1, 'sort_order' => 1] + $t());
+            $n['mapB'] = $c->table('category_printer_mappings')->insertGetId(['branch_id' => $this->branchId, 'category_id' => $n['catB'], 'printer_id' => $i['printer_b'], 'print_role' => 'kot', 'order_type' => 'all', 'reminder_confirm_on_addition' => 0, 'is_active' => 1] + $t());
+            // A deal whose item row is gone (deleted with key checks off — impossible in normal use): left out, never a
+            // failed menu copy.
+            $n['gone'] = $c->table('products')->insertGetId(['category_id' => $i['cat'], 'unit_id' => $i['ea'], 'sku' => 'GONE', 'name' => 'Gone Item', 'slug' => 'gone-item', 'product_type' => 'simple', 'is_sellable' => 1, 'is_pos_visible' => 1, 'is_stock_tracked' => 0, 'default_selling_price' => 10, 'status' => 'active'] + $t());
+            $n['orphan'] = $c->table('combos')->insertGetId(['branch_id' => null, 'code' => 'ORPH', 'name' => 'Orphan Deal', 'price' => 50, 'sort_order' => 4, 'status' => 'active'] + $t());
+            $c->table('combo_components')->insert([
+                ['combo_id' => $n['orphan'], 'product_id' => $i['burger'], 'product_variant_id' => null, 'quantity' => 1, 'sort_order' => 1] + $t(),
+                ['combo_id' => $n['orphan'], 'product_id' => $n['gone'], 'product_variant_id' => null, 'quantity' => 1, 'sort_order' => 2] + $t(),
+            ]);
+            $c->statement('SET FOREIGN_KEY_CHECKS=0');
+            $c->table('products')->where('id', $n['gone'])->delete();
+            $c->statement('SET FOREIGN_KEY_CHECKS=1');
+        });
+        $this->importer()->import($v2);
+        $c = DB::connection('tenant');
+        $ints = fn ($col) => $col->map(fn ($v) => (int) $v)->all();
+
+        // Deals: this branch's and the all-branch one, whole; never the other branch's; never one whose item row is gone.
+        $this->assertEqualsCanonicalizing([$i['combo'], $n['deal']], $ints($c->table('combos')->pluck('id')));
+        $this->assertFalse($c->table('combo_components')->where('combo_id', $n['orphan'])->exists());
+        $this->assertNull($c->table('combos')->where('id', $n['deal'])->value('branch_id'));
+        $this->assertSame($n['oldCat'], (int) $c->table('combos')->where('id', $n['deal'])->value('category_id'));
+        $this->assertEqualsCanonicalizing([$i['burger'], $n['rice']], $ints($c->table('combo_components')->where('combo_id', $n['deal'])->pluck('product_id')));
+        // The hidden side ships as it is (hidden), with its variant and its category.
+        $rice = $c->table('products')->where('id', $n['rice'])->first();
+        $this->assertNotNull($rice, 'the deal side ships');
+        $this->assertSame([0, $n['childOn']], [(int) $rice->is_pos_visible, (int) $rice->category_id]);
+        $this->assertTrue($c->table('product_variants')->where('id', $n['riceVar'])->exists());
+        // The other branch's category: never shipped; its product uncategorised + hidden; its printer mapping left out.
+        $bread = $c->table('products')->where('id', $n['bread'])->first();
+        $this->assertSame([null, 0], [$bread->category_id, (int) $bread->is_pos_visible]);
+        $this->assertFalse($c->table('categories')->where('id', $n['catB'])->exists());
+        $this->assertFalse($c->table('category_printer_mappings')->where('id', $n['mapB'])->exists());
+        $this->assertTrue($c->table('category_printer_mappings')->where('id', $i['map_b'])->exists());
+        // Referenced inactive categories ship inactive (no pill); an inactive parent comes with its active child.
+        $this->assertSame(0, (int) $c->table('categories')->where('id', $n['oldCat'])->value('is_active'));
+        $this->assertSame(0, (int) $c->table('categories')->where('id', $n['parentOff'])->value('is_active'));
+        $this->assertSame($n['parentOff'], (int) $c->table('categories')->where('id', $n['childOn'])->value('parent_id'));
+
+        // The offline cashier menu, from the synced rows: the deal is offered with both items; neither the side nor the other
+        // branch's product is a tile; the other branch's deal is not offered.
+        $ctl = app(\App\Http\Controllers\Edge\EdgeLocalPosController::class);
+        $menu = new \ReflectionMethod($ctl, 'sharedMenu');
+        $menu->setAccessible(true);
+        [$products, $combos] = $menu->invoke($ctl, Branch::on('tenant')->find($this->branchId), $this->edgeRuntime());
+        $family = $combos->firstWhere('id', $n['deal']);
+        $this->assertNotNull($family, 'the all-branch deal is offered offline');
+        $this->assertSame([$i['burger'], $n['rice']], collect($family['components'])->pluck('product_id')->map(fn ($v) => (int) $v)->all());
+        $this->assertNull($combos->firstWhere('id', $n['dealB']));
+        $grid = $products->filter(fn ($p) => $p['pos_grid_visible'])->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $this->assertContains($i['burger'], $grid);
+        $this->assertNotContains($n['rice'], $grid);
+        $this->assertNotContains($n['bread'], $grid);
+    }
+
+    private function edgeRuntime(): \App\Support\Pos\PosRuntime
+    {
+        $c = app(\App\Support\Pos\CloudPosRuntimeFactory::class)->make($this->branchId, 'A');
+
+        return new \App\Support\Pos\PosRuntime(
+            mode: \App\Support\Pos\PosRuntime::MODE_EDGE, routes: $c->routes, capabilities: $c->capabilities, identity: $c->identity,
+            authority: ['state' => 'local_active', 'label' => 'LOCAL MODE', 'sub_label' => '', 'can_mutate' => true, 'pending_sync' => 0, 'tone' => 'ok', 'connection_label' => 'ONLINE'],
+            assets: $c->assets, transport: ['csrf_header' => 'X-CSRF-TOKEN', 'body' => 'multipart', 'unauthenticated_redirect' => '/edge/local/login'],
+            managerCredential: \App\Support\Pos\PosRuntime::CREDENTIAL_EMPLOYEE, labels: [], chromeView: 'tenant.pos.partials.pos-chrome-edge',
+        );
+    }
+
     /** Recompute a section's hash + the manifest hash after mutating that section's rows. */
     private function rehash(array $pkg, string $section): array
     {
