@@ -86,12 +86,12 @@ fpm reload, so no in-flight request is cut.
 1. Pre-checks: server clean (it is on `753c240b`, PAGE-EXPIRED-1 — login/website only, no overlap); local production
    checkout clean, origin == HEAD; the paired branch's shift closed and its heartbeat fresh.
 2. Merge `fix/edge-deals-menu-copy` into the production branch (`Merge EDGE-DEALS-MENU-COPY-1: …`), tag
-   `pre-deals-2a0dcc0c`, push; origin == HEAD.
+   `pre-deals-9a7699ea`, push; origin == HEAD.
 3. Server: `git pull` as the deploy user, `git log -1` = the merge.
 4. Watch (read-only): the paired branch's config revision advances; the appliance applies it (deals, sides, baseline
    cutover); the next returnable pull is one full package (~12.7 MB) that SAVES, then deltas (~44 KB) every change;
    Branch Server status page: "Returnable sales: current"; heartbeat never > 45 s; Online POS never fenced.
-5. Rollback: `git checkout pre-deals-2a0dcc0c -- app/Services/Edge/EdgeBootstrapService.php
+5. Rollback: `git checkout pre-deals-9a7699ea -- app/Services/Edge/EdgeBootstrapService.php
    app/Services/Edge/EdgeReturnableSaleProjectionService.php` + commit (fix forward). The appliance keeps the rows it
    received; an older copy simply stops naming them.
 
@@ -100,3 +100,19 @@ fpm reload, so no in-flight request is cut.
 - 0.9.3 appliance: the returns-copy apply should also survive an unexpected FK on its own (skip + record the bill),
   `EdgeSystemTools::isElevated()` must require the Administrators SID (self-repair as LOCAL SERVICE), wizard hosts-line
   retry.
+
+## Live — 12 Dec 2026, 03:49 PKT (owner: "tum khud karlena", given before sleeping)
+
+- Production had moved twice since the fix branched (PAGE-EXPIRED-1, then ORDER-DAY-NO-1 live at ~01:57 PKT). Merged
+  production `9a7699ea` into the fix (no overlap: neither touches the two changed classes); post-merge: both order-number
+  test files, PageExpired, Edge tenant-migration upgrade (40), the three deal tests, EdgeLocalImport, EdgeLocalAuth —
+  all green; Feature/Edge + Unit/Edge 575 green (1 skipped). System map rebuilt: no schema change (251/441/264/765).
+- Merge `fff7aead` on the production branch, tag `pre-deals-9a7699ea`, origin == HEAD.
+- Server: `git pull --ff-only` only (7fc1eba6 → fff7aead; no fpm reload, no migration, no cache step); both files lint.
+  Sites 200; log errors since the deploy: 0.
+- Live, read-only, through the deployed classes: the paired branch's config watermark changed (last minted revision 4421
+  → the next accepted heartbeat mints a new one); delivered: 7 deals, 110 products.
+- The paired Branch Server was already silent since 01:29 PKT — the whole shop goes offline at closing (the print agent too); the
+  same nightly gap shows on 7, 8 and 9 Dec (~01:20–01:40 → ~11:00–11:30). So the appliance takes the new copy when the
+  PC starts. A read-only watch records: new revision applied, one full returns pull (~12.7 MB) that saves, then small
+  deltas.
