@@ -57,7 +57,7 @@ class EdgeReturnableDeltaHttpMySqlTest extends MySqlTenantTestCase
         $this->cleanTenant([
             'edge_branch_authority_leases', 'edge_inbound_return_ingestions', 'edge_inbound_sale_ingestions', 'sales_return_lines', 'sales_returns', 'sales_ledgers',
             'cash_bank_account_transactions', 'journal_lines', 'journal_entries', 'accounts', 'cash_bank_accounts', 'stock_ledgers', 'stock_balances', 'inventory_batches',
-            'sale_payments', 'sales_order_lines', 'sales_orders', 'shifts', 'payment_methods', 'products', 'categories', 'units', 'terminals', 'branches', 'users',
+            'sale_payments', 'sales_order_lines', 'sales_orders', 'shifts', 'payment_methods', 'combo_components', 'combos', 'products', 'categories', 'units', 'terminals', 'branches', 'users',
         ]);
         (new \Database\Seeders\Tenant\DefaultChartOfAccountsSeeder())->run();
         $this->branchId = $this->makeBranch(['name' => 'Delta Branch', 'allow_negative_stock' => 0]);
@@ -80,6 +80,7 @@ class EdgeReturnableDeltaHttpMySqlTest extends MySqlTenantTestCase
                 'edge_returnable_sale_lines', 'edge_returnable_sales', 'edge_local_connection_transitions', 'edge_baseline_cutovers', 'edge_sync_outbox',
                 'edge_operational_stock_movements', 'edge_operational_stock_balances', 'edge_operational_stock_baselines', 'edge_local_user_credentials', 'edge_local_meta',
                 'sales_return_lines', 'sales_returns', 'sales_ledgers', 'sale_payments', 'sales_order_lines', 'sales_orders', 'shifts', 'manager_approvals',
+                'combo_components', 'combos',
             ]);
             $this->bindEdgeLocalMeta($this->branchId, 1, $this->cloudTenantId, $this->cloudDeviceUuid, 1);
             DB::connection('tenant')->table('edge_local_meta')->update(['bootstrap_schema' => config('edge.bootstrap_schema'), 'config_schema_version' => config('edge.config_schema'), 'tenant_code' => $this->bridgeTenantCode]);
@@ -441,5 +442,55 @@ class EdgeReturnableDeltaHttpMySqlTest extends MySqlTenantTestCase
         $this->assertSame(['full', 1, 1, 0], [$stats['mode'], $stats['sales'], $stats['unchanged'], $stats['pruned']], json_encode($stats));
         $this->assertSame($before, $this->mirroredRows());
         $this->assertNull($this->storedCursor(), 'no cursor from an older Cloud → the next pull asks for a full package');
+    }
+
+    /**
+     * EDGE-DEALS-MENU-COPY-1 (11 Dec 2026, a live branch): the appliance applies a package in ONE transaction with foreign keys
+     * ON, so one bill naming a product its menu copy does not hold (there: a rice side of an all-branch deal, hidden from the
+     * grid) failed the WHOLE package every 20 s and nothing ever saved. The Cloud now leaves such a bill out of the
+     * population — watermark, cursor and package alike — and it enters by itself, as a NEW id in a delta, once the menu
+     * copy holds what it names.
+     */
+    public function test_a_bill_naming_what_the_appliance_does_not_hold_is_left_out_and_enters_once_it_is_held(): void
+    {
+        Carbon::setTestNow(Carbon::now()->startOfSecond());
+        // A side hidden from the grid, created after the appliance's menu copy: the appliance does not hold it.
+        $side = $this->asCloud(fn () => $this->makeProduct((int) DB::connection('tenant')->table('categories')->value('id'), [
+            'name' => 'Deal Rice', 'is_stock_tracked' => 0, 'is_sellable' => 1, 'is_pos_visible' => 0, 'status' => 'active', 'default_selling_price' => 0,
+        ]));
+        $s2 = $this->insertCloudSale('SO-D2');
+        $this->asCloud(fn () => DB::connection('tenant')->table('sales_order_lines')->insert([
+            'sales_order_id' => $s2, 'line_kind' => 'standard', 'product_id' => $side, 'product_name' => 'Deal Rice', 'unit_code' => 'pc', 'quantity' => 1, 'returned_quantity' => 0,
+            'unit_price' => 0, 'unit_cost' => 0, 'cost_total' => 0, 'discount_amount' => 0, 'tax_amount' => 0, 'line_total' => 0, 'created_at' => now(), 'updated_at' => now(),
+        ]));
+
+        // The Cloud leaves SO-D2 out (package AND watermark); the appliance's real pull saves the rest instead of failing.
+        $full = $this->postRefresh(['since' => null]);
+        $this->assertSame([$this->s1], array_map(fn ($s) => (int) $s['cloud_sales_order_id'], $full['sales']));
+        $this->assertSame(1, $full['population_count']);
+        $this->assertSame($full['watermark'], $this->asCloud(fn () => app(EdgeReturnableSaleProjectionService::class)->watermark($this->branchId)['watermark']));
+        $stats = $this->pull();
+        $this->assertSame(['full', 1], [$stats['mode'], $stats['sales']], json_encode($stats));
+        $this->assertNotNull($this->shadowIdFor($this->s1));
+        $this->assertNull($this->shadowIdFor($s2));
+        $this->assertNotNull($this->storedCursor(), 'the package saved, so the next pull is a delta');
+
+        // The side becomes part of an all-branch deal: the menu copy ships it (here: the refresh, by mirroring the rows),
+        // and SO-D2 arrives on the next delta as a new sale — nothing else is rewritten.
+        $this->asCloud(function () use ($side) {
+            $c = DB::connection('tenant');
+            $deal = $c->table('combos')->insertGetId(['branch_id' => null, 'code' => 'FAM', 'name' => 'Family Deal', 'price' => 400, 'sort_order' => 1, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+            $c->table('combo_components')->insert([
+                ['combo_id' => $deal, 'product_id' => $this->burgerId, 'quantity' => 1, 'sort_order' => 1, 'created_at' => now(), 'updated_at' => now()],
+                ['combo_id' => $deal, 'product_id' => $side, 'quantity' => 1, 'sort_order' => 2, 'created_at' => now(), 'updated_at' => now()],
+            ]);
+        });
+        $this->mirrorConfigToAppliance(['products', 'combos', 'combo_components']);
+        $before = $this->rowsOf($this->mirroredRows(), $this->shadowIdFor($this->s1));
+        $this->advance();
+        $stats = $this->pull();
+        $this->assertSame(['delta', 1, 1], [$stats['mode'], $stats['sales'], $stats['inserted']], json_encode($stats));
+        $this->assertNotNull($this->shadowIdFor($s2), 'the bill entered once the appliance holds what it names');
+        $this->assertSame($before, $this->rowsOf($this->mirroredRows(), $this->shadowIdFor($this->s1)), 'the bill already mirrored was not rewritten');
     }
 }

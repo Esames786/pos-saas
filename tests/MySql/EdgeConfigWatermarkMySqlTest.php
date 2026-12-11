@@ -41,7 +41,7 @@ class EdgeConfigWatermarkMySqlTest extends MySqlTenantTestCase
             'recipe_ingredients', 'recipes', 'unit_conversions',
             'restaurant_tables', 'restaurant_floors',
             'category_printer_mappings', 'printers',
-            'modifiers', 'modifier_groups',
+            'modifiers', 'modifier_groups', 'combo_components', 'combos',
             'product_branch_prices', 'product_variants', 'products', 'categories', 'units',
             'branch_user', 'users', 'terminals', 'branches',
         ]);
@@ -257,5 +257,73 @@ class EdgeConfigWatermarkMySqlTest extends MySqlTenantTestCase
         $this->assertSame([$activeVariant], $keys($delivered['variants']));
         $this->assertNotContains($crate, $keys($delivered['products']));
         $this->assertNotContains($retired, $keys($delivered['products']));
+    }
+
+    /**
+     * EDGE-DEALS-MENU-COPY-1 (11 Dec 2026, a live branch whose Branch Server held no deal): deliveredProductIdentities() stays
+     * equal, id for id, to what buildSections() ships once deals come in. An all-branch deal (branch_id NULL) ships with its
+     * side hidden from the grid (+ the side's variant) and a retired side — shipped AND delivered, so the stock baseline and
+     * the returns copy may name them; another branch's deal and the side only it uses are neither. An edit to the
+     * all-branch deal mints a new revision (before, only this branch's own deals were watermarked).
+     */
+    public function test_all_branch_deals_and_their_hidden_sides_are_shipped_delivered_and_watermarked(): void
+    {
+        $conn = DB::connection('tenant');
+        $t = fn () => ['created_at' => now(), 'updated_at' => now()];
+        $i = $this->ids;
+        $product = fn (string $sku, array $a) => $conn->table('products')->insertGetId($a + ['category_id' => $i['cat'], 'unit_id' => $i['ea'], 'sku' => $sku, 'name' => $sku, 'slug' => strtolower($sku), 'product_type' => 'simple', 'is_sellable' => 1, 'is_pos_visible' => 0, 'is_stock_tracked' => 0, 'default_selling_price' => 0, 'status' => 'active'] + $t());
+        $other = $conn->table('branches')->insertGetId(['name' => 'W2', 'code' => 'W2', 'status' => 'active', 'timezone' => 'Asia/Karachi'] + $t());
+        $side = $product('WRICE', []);
+        $sideVariant = $conn->table('product_variants')->insertGetId(['product_id' => $side, 'sku' => 'WRICE-1', 'name' => 'Rice', 'selling_price' => 0, 'is_default' => 1, 'is_active' => 1] + $t());
+        $retiredSide = $product('WCHUTNEY', ['status' => 'inactive']);
+        $foreignSide = $product('WFOREIGN', []);
+        $deal = $conn->table('combos')->insertGetId(['branch_id' => null, 'code' => 'WFAM', 'name' => 'Family', 'price' => 500, 'sort_order' => 1, 'status' => 'active'] + $t());
+        $conn->table('combo_components')->insert([
+            ['combo_id' => $deal, 'product_id' => $i['prod'], 'product_variant_id' => null, 'quantity' => 1, 'sort_order' => 1] + $t(),
+            ['combo_id' => $deal, 'product_id' => $side, 'product_variant_id' => $sideVariant, 'quantity' => 1, 'sort_order' => 2] + $t(),
+            ['combo_id' => $deal, 'product_id' => $retiredSide, 'product_variant_id' => null, 'quantity' => 1, 'sort_order' => 3] + $t(),
+        ]);
+        $foreignDeal = $conn->table('combos')->insertGetId(['branch_id' => $other, 'code' => 'WOTHER', 'name' => 'Other', 'price' => 100, 'sort_order' => 2, 'status' => 'active'] + $t());
+        $conn->table('combo_components')->insert(['combo_id' => $foreignDeal, 'product_id' => $foreignSide, 'quantity' => 1, 'sort_order' => 1] + $t());
+        // An all-branch deal whose second item row is gone (deleted with key checks off): neither shipped nor delivered,
+        // and its surviving item does not come along.
+        $lonely = $product('WLONELY', []);
+        $gone = $product('WGONE', []);
+        $orphan = $conn->table('combos')->insertGetId(['branch_id' => null, 'code' => 'WORPH', 'name' => 'Orphan', 'price' => 60, 'sort_order' => 3, 'status' => 'active'] + $t());
+        $conn->table('combo_components')->insert([
+            ['combo_id' => $orphan, 'product_id' => $lonely, 'product_variant_id' => null, 'quantity' => 1, 'sort_order' => 1] + $t(),
+            ['combo_id' => $orphan, 'product_id' => $gone, 'product_variant_id' => null, 'quantity' => 1, 'sort_order' => 2] + $t(),
+        ]);
+        $conn->statement('SET FOREIGN_KEY_CHECKS=0');
+        $conn->table('products')->where('id', $gone)->delete();
+        $conn->statement('SET FOREIGN_KEY_CHECKS=1');
+
+        $svc = new class(app(OfflineEdgeEntitlementService::class), app(TenancyManager::class), app(EdgePairingService::class)) extends EdgeBootstrapService {
+            public function sectionsFor(Branch $b): array
+            {
+                return $this->buildSections((new \App\Models\Master\Tenant())->forceFill(['tenant_code' => 'wtest', 'business_name' => 'W', 'currency_code' => 'PKR']), $b);
+            }
+        };
+        $branch = Branch::on('tenant')->find($this->branchId);
+        $sections = $svc->sectionsFor($branch);
+        $delivered = $svc->deliveredProductIdentities($branch);
+        $ids = fn (array $rows) => collect($rows)->map(fn ($r) => (int) $r['id'])->sort()->values()->all();
+        $keys = fn (array $set) => collect(array_keys($set))->map(fn ($v) => (int) $v)->sort()->values()->all();
+
+        $this->assertSame([$deal], $ids($sections['combos']), 'the all-branch deal ships; the other branch\'s does not');
+        $this->assertSame([$deal], $keys($delivered['combos']));
+        $this->assertCount(3, $sections['combo_components']);
+        $this->assertSame($ids($sections['products']), $keys($delivered['products']), 'delivered products == the shipped products section');
+        $this->assertSame($ids($sections['product_variants']), $keys($delivered['variants']), 'delivered variants == the shipped product_variants section');
+        $this->assertEqualsCanonicalizing([$i['prod'], $i['raw'], $side, $retiredSide], $keys($delivered['products']));
+        $this->assertContains($sideVariant, $keys($delivered['variants']));
+        $this->assertNotContains($foreignSide, $keys($delivered['products']));
+        $this->assertNotContains($lonely, $keys($delivered['products']), 'a deal with a missing item is left out whole');
+        $hidden = collect($sections['products'])->firstWhere('id', $side);
+        $this->assertSame(0, (int) $hidden['is_pos_visible'], 'the side ships as it is: never a tile');
+
+        $before = $this->watermark();
+        $conn->table('combos')->where('id', $deal)->update(['price' => 550, 'updated_at' => now()->addMinute()]);
+        $this->assertNotSame($before, $this->watermark(), 'an edit to an all-branch deal mints a new revision');
     }
 }

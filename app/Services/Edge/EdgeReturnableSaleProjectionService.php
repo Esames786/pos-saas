@@ -92,7 +92,61 @@ class EdgeReturnableSaleProjectionService
         $ids = array_values(array_unique(array_merge($returnable, $recent)));
         sort($ids);
 
-        return $ids;
+        return $this->withoutUnheldReferences($branchId, $ids);
+    }
+
+    /**
+     * EDGE-DEALS-MENU-COPY-1 (11 Dec 2026) — the projection never names what the appliance cannot hold. The appliance applies
+     * a package in ONE transaction with foreign keys ON (EdgeReturnableSaleCacheService::apply): a single line pointing at a
+     * product / variant / deal outside its menu copy failed the whole package, every tick, forever (a live branch: 260 of
+     * 6,623 bills carried deals the copy did not ship; ~12 MB re-pulled every 20 s and nothing ever saved).
+     *
+     * A sale is left out of the population — so out of the watermark, the cursor fingerprints and the package alike — when
+     * any of its lines, or any line of its returns, names a product, variant or deal outside
+     * EdgeBootstrapService::deliveredProductIdentities (the very ids the menu copy ships), or no product at all. Tenders
+     * need no rule here: the appliance skips a tender whose method it does not hold. A sale left out is still returnable
+     * Online; it enters the population by itself (a new id for the cursor) once the menu copy holds what it names.
+     *
+     * @param  int[]  $ids  ascending
+     * @return int[]  ascending
+     */
+    private function withoutUnheldReferences(int $branchId, array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $branch = Branch::on('tenant')->find($branchId);
+        if (! $branch) {
+            return [];
+        }
+        $held = app(EdgeBootstrapService::class)->deliveredProductIdentities($branch);
+        $products = array_map('intval', array_keys($held['products']));
+        $variants = array_map('intval', array_keys($held['variants']));
+        $combos = array_map('intval', array_keys($held['combos'] ?? []));
+        $conn = DB::connection('tenant');
+        $unheld = function ($q, string $prefix, bool $withCombo) use ($products, $variants, $combos): void {
+            $q->where(function ($w) use ($prefix, $products, $variants, $combos, $withCombo) {
+                $w->whereNull($prefix . 'product_id')
+                    ->orWhereNotIn($prefix . 'product_id', $products ?: [0])
+                    ->orWhere(fn ($v) => $v->whereNotNull($prefix . 'product_variant_id')->whereNotIn($prefix . 'product_variant_id', $variants ?: [0]));
+                if ($withCombo) {
+                    $w->orWhere(fn ($c) => $c->whereNotNull($prefix . 'combo_id')->whereNotIn($prefix . 'combo_id', $combos ?: [0]));
+                }
+            });
+        };
+        $out = [];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            $lineQ = $conn->table('sales_order_lines')->whereIn('sales_order_id', $chunk);
+            $unheld($lineQ, '', true);
+            $returnQ = $conn->table('sales_return_lines as rl')->join('sales_returns as r', 'r.id', '=', 'rl.sales_return_id')
+                ->whereIn('r.sales_order_id', $chunk);
+            $unheld($returnQ, 'rl.', false);
+            foreach ($lineQ->distinct()->pluck('sales_order_id')->concat($returnQ->distinct()->pluck('r.sales_order_id')) as $id) {
+                $out[(int) $id] = true;
+            }
+        }
+
+        return $out === [] ? $ids : array_values(array_filter($ids, fn (int $id) => ! isset($out[$id])));
     }
 
     /**

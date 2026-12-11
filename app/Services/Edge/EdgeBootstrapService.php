@@ -610,7 +610,11 @@ class EdgeBootstrapService
 
         $add('branches', 'id'); $add('terminals', 'branch_id'); $add('categories'); $add('units');
         $add('products'); $add('product_variants'); $add('product_barcodes'); $add('product_branch_prices', 'branch_id');
-        $add('modifier_groups'); $add('modifiers'); $add('combos', 'branch_id'); $add('combo_components');
+        $add('modifier_groups'); $add('modifiers'); $add('combo_components');
+        // EDGE-DEALS-MENU-COPY-1: the deals buildSections ships — this branch's AND the all-branch ones (an edit to an
+        // all-branch deal must mint a revision too).
+        $deals = $conn->table('combos')->where(fn ($q) => $q->where('branch_id', $b)->orWhereNull('branch_id'));
+        $wm[] = 'combos=' . (string) $deals->max('updated_at') . '|' . $deals->count();
         // W6 bootstrap v7: product<->group links, global groups (above, no branch filter) and the denomination book.
         $add('product_modifier_group'); $add('currencies'); $add('currency_denominations');
         // W6: the contract generation is part of the watermark, so a schema bump always mints a NEW config revision (an
@@ -722,22 +726,75 @@ class EdgeBootstrapService
             ->whereNotNull('linked_product_id')->whereIn('linked_product_id', $conn->table('products')->select('id'))
             ->pluck('linked_product_id')->all();
 
+        $deals = $this->dealShipment($conn, $b);
+
         $candidates = array_values(array_unique(array_map('intval', array_merge(
             $productIds,
             $ingredients->pluck('product_id')->filter()->all(),
             $modifierProductIds,
+            $deals['component_product_ids'],
         ))));
         $products = $conn->table('products')->whereIn('id', $candidates ?: [0])->pluck('id')->all(); // the rows the section ships
-        $ingredientVariantIds = $ingredients->pluck('product_variant_id')->filter()->map(fn ($x) => (int) $x)->unique()->values()->all();
+        $extraVariantIds = array_values(array_unique(array_merge(
+            $ingredients->pluck('product_variant_id')->filter()->map(fn ($x) => (int) $x)->all(),
+            $deals['component_variant_ids'],
+        )));
         $variants = array_merge(
             $variantIds,
-            $ingredientVariantIds ? $conn->table('product_variants')->whereIn('id', $ingredientVariantIds)->pluck('id')->all() : [],
+            $extraVariantIds ? $conn->table('product_variants')->whereIn('id', $extraVariantIds)->pluck('id')->all() : [],
         );
 
         return [
             'products' => array_fill_keys(array_map('intval', $products), true),
             'variants' => array_fill_keys(array_map('intval', $variants), true),
+            // EDGE-DEALS-MENU-COPY-1: the deals the appliance holds (the shipped `combos` section).
+            'combos' => array_fill_keys($deals['combo_ids'], true),
         ];
+    }
+
+    /**
+     * EDGE-DEALS-MENU-COPY-1 (11 Dec 2026, a live branch whose Branch Server held NO deal at all) — the deals this branch's
+     * appliance holds, and what they need, for buildSections() AND deliveredProductIdentities() (one rule, so the two cannot
+     * drift apart; EdgeConfigWatermarkMySqlTest pins them id for id).
+     *
+     *  - combo_ids: every deal the Online POS can offer this branch — its own (branch_id = branch) AND the all-branch ones
+     *    (branch_id NULL; POSController / EdgeLocalPosController / EdgeLocalPosService::expandCombo read exactly that set), any
+     *    status: a retired deal still names the bills the returns copy mirrors, and the cashier views filter status themselves.
+     *    Before this only branch-bound deals shipped, and only when every component was a POS tile — a branch whose deals are
+     *    all "all branches", or whose deals carry a hidden side (rice, chutney), held none.
+     *  - component_product_ids: every component product of those deals. The ones outside the sellable set ship as bare rows,
+     *    like recipe raw materials: is_pos_visible / status travel as they are, so no tile appears; the cashier views load
+     *    them through their deal-component escape (COMBO-COMPONENT-VISIBILITY), as the Online POS does.
+     *  - component_variant_ids: each component's own variant plus the active variants of every component product (a deal
+     *    line records the variant the component sold as).
+     *
+     * A deal ships only when every component resolves: its product row exists and its variant (if any) exists. The
+     * foreign keys make anything else impossible in normal use, but a row left behind with key checks off would otherwise
+     * fail the whole menu copy on the appliance (FK ON) — such a deal is left out instead, and its bills with it (the
+     * returns copy holds only bills whose deals ship). A variant filed under another product brings that product along.
+     *
+     * @return array{combo_ids:int[], component_product_ids:int[], component_variant_ids:int[]}
+     */
+    private function dealShipment($conn, int $branchId): array
+    {
+        $candidateIds = $conn->table('combos')->where(fn ($q) => $q->where('branch_id', $branchId)->orWhereNull('branch_id'))
+            ->orderBy('id')->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $all = $conn->table('combo_components as cc')
+            ->leftJoin('products as p', 'p.id', '=', 'cc.product_id')
+            ->leftJoin('product_variants as v', 'v.id', '=', 'cc.product_variant_id')
+            ->whereIn('cc.combo_id', $candidateIds ?: [0])
+            ->get(['cc.combo_id', 'cc.product_id', 'cc.product_variant_id', 'p.id as product_found', 'v.id as variant_found', 'v.product_id as variant_product_id']);
+        $broken = $all->filter(fn ($c) => $c->product_found === null || ($c->product_variant_id !== null && $c->variant_found === null))
+            ->pluck('combo_id')->map(fn ($v) => (int) $v)->unique()->all();
+        $comboIds = array_values(array_diff($candidateIds, $broken));
+        $components = $all->filter(fn ($c) => in_array((int) $c->combo_id, $comboIds, true));
+        $productIds = $components->pluck('product_id')->concat($components->pluck('variant_product_id'))
+            ->filter()->map(fn ($v) => (int) $v)->unique()->sort()->values()->all();
+        $variantIds = $components->pluck('product_variant_id')->filter()->map(fn ($v) => (int) $v)
+            ->concat($conn->table('product_variants')->where('is_active', 1)->whereIn('product_id', $productIds ?: [0])->pluck('id')->map(fn ($v) => (int) $v))
+            ->unique()->sort()->values()->all();
+
+        return ['combo_ids' => $comboIds, 'component_product_ids' => $productIds, 'component_variant_ids' => $variantIds];
     }
 
     /* ── deterministic branch-scoped sections (allowlists + coherence) ────── */
@@ -810,20 +867,12 @@ class EdgeBootstrapService
         $variantRowsRaw = $conn->table('product_variants')->where('is_active', 1)->whereIn('product_id', $pid)->orderBy('id')->get(['id', 'product_id', 'sku', 'name', 'barcode', 'selling_price', 'is_default', 'is_active']);
         $variantIds = $variantRowsRaw->pluck('id')->all();
         $vid = $variantIds ?: [0];
-        $variantOk = fn ($v) => $v === null || in_array((int) $v, $variantIds, true);
 
-        // Coherent combos: a combo ships only if EVERY component references an included product
-        // AND (null variant OR included variant). Incoherent combos are dropped whole.
-        $branchComboIds = $conn->table('combos')->where('branch_id', $b)->pluck('id')->all();
-        $compRows = $conn->table('combo_components')->whereIn('combo_id', $branchComboIds ?: [0])->orderBy('id')->get(['id', 'combo_id', 'product_id', 'product_variant_id', 'quantity', 'sort_order']);
-        $incoherentCombo = [];
-        foreach ($compRows as $c) {
-            if (! in_array((int) $c->product_id, $productIds, true) || ! $variantOk($c->product_variant_id)) {
-                $incoherentCombo[$c->combo_id] = true;
-            }
-        }
-        $coherentComboIds = array_values(array_filter($branchComboIds, fn ($id) => empty($incoherentCombo[$id])));
-        $cid = $coherentComboIds ?: [0];
+        // EDGE-DEALS-MENU-COPY-1 (11 Dec 2026): the deals the Online POS offers this branch — its own AND the all-branch ones
+        // (branch_id NULL) — each with every component product (a hidden side such as a rice or a chutney ships as a bare row,
+        // never a tile). See dealShipment().
+        $deals = $this->dealShipment($conn, $b);
+        $cid = $deals['combo_ids'] ?: [0];
 
         // EDGE-LOCAL-RUNTIME-1 (Section K): recipe configuration for INCLUDED sellable products. This
         // sprint does NOT execute recipe stock — it only makes the config bootstrap CAPABLE of carrying
@@ -847,11 +896,13 @@ class EdgeBootstrapService
             ->get(['id', 'modifier_group_id', 'name', 'price_delta', 'linked_product_id', 'consume_stock', 'linked_quantity', 'linked_unit_id', 'is_default', 'sort_order', 'status']);
         $modifierProductIds = $modifierRows->pluck('linked_product_id')->filter()->map(fn ($x) => (int) $x)->unique()->values()->all();
 
-        // Full product/variant coverage the appliance must know about = sellable + recipe raw materials + modifier-linked.
-        $allProductIds = array_values(array_unique(array_merge($productIds, $ingredientProductIds, $modifierProductIds)));
+        // Full product/variant coverage the appliance must know about = sellable + recipe raw materials + modifier-linked
+        // + deal components (EDGE-DEALS-MENU-COPY-1).
+        $allProductIds = array_values(array_unique(array_merge($productIds, $ingredientProductIds, $modifierProductIds, $deals['component_product_ids'])));
         $apid = $allProductIds ?: [0];
-        $ingredientVariantRows = $ingredientVariantIds
-            ? $conn->table('product_variants')->whereIn('id', $ingredientVariantIds)->orderBy('id')
+        $extraVariantIds = array_values(array_unique(array_merge($ingredientVariantIds, $deals['component_variant_ids'])));
+        $ingredientVariantRows = $extraVariantIds
+            ? $conn->table('product_variants')->whereIn('id', $extraVariantIds)->orderBy('id')
                 ->get(['id', 'product_id', 'sku', 'name', 'barcode', 'selling_price', 'is_default', 'is_active'])
             : collect();
         $allVariantRows = collect($variantRowsRaw)->concat($ingredientVariantRows)->unique('id')->values();
@@ -867,6 +918,53 @@ class EdgeBootstrapService
             ->concat($modifierRows->pluck('linked_unit_id'))
             ->concat($conn->table('products')->whereIn('id', $apid)->pluck('unit_id'))
             ->filter()->map(fn ($x) => (int) $x)->unique()->values()->all();
+
+        // EDGE-DEALS-MENU-COPY-1 (11 Dec 2026) — FK-COHERENT CATEGORIES. The appliance imports with foreign keys ON, so every
+        // category a shipped product / deal / printer mapping (or a shipped category's parent) points at must ship too:
+        //  - the menu set stays "active rows of this branch's tree + the shared tree" (CATEGORY-BRANCH-SCOPE-1);
+        //  - a referenced INACTIVE category of that tree (and its parent chain) ships as well — inactive, so no pill appears;
+        //  - a row pointing at ANOTHER branch's category ships uncategorised: a product additionally hidden from the grid
+        //    (is_pos_visible 0 — the Online POS of this branch never shows it either; deal / open-bill escapes still load it),
+        //    a deal under the flat "Deals" pill, a category's parent link dropped, a printer mapping for it left out (no item
+        //    of this branch can be in that category).
+        // Before this, one inactive deal category, or a product filed under the other branch's category, failed the whole
+        // menu copy of that branch.
+        $mappingRows = $rows($conn->table('category_printer_mappings')->where(fn ($q) => $q->where('branch_id', $b)->orWhereNull('branch_id')),
+            ['id', 'branch_id', 'terminal_id', 'category_id', 'printer_id', 'print_role', 'order_type', 'reminder_confirm_on_addition', 'is_active']);
+        $productRows = $rows($conn->table('products')->whereIn('id', $apid),
+            ['id', 'category_id', 'unit_id', 'sku', 'name', 'slug', 'product_type', 'item_kind', 'is_pos_visible',
+             'is_stock_tracked', 'has_variants', 'default_selling_price', 'is_taxable', 'tax_rate_percent', 'image_path', 'status']);
+        $comboRows = $rows($conn->table('combos')->whereIn('id', $cid),
+            ['id', 'branch_id', 'category_id', 'code', 'name', 'price', 'sort_order', 'status', 'description']);
+        $treeCategories = $conn->table('categories')->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', $b))
+            ->get(['id', 'parent_id', 'is_active'])->keyBy(fn ($r) => (int) $r->id);
+        $shipCategory = [];
+        $take = function (?int $id) use (&$shipCategory, $treeCategories): void {
+            while ($id !== null && $id > 0 && $treeCategories->has($id) && ! isset($shipCategory[$id])) {
+                $shipCategory[$id] = true;
+                $parent = $treeCategories->get($id)->parent_id;
+                $id = $parent !== null ? (int) $parent : null;
+            }
+        };
+        foreach ($treeCategories as $id => $cat) {
+            if ((int) $cat->is_active === 1) {
+                $take($id);
+            }
+        }
+        foreach ([$productRows, $comboRows, $mappingRows] as $referencing) {
+            foreach ($referencing as $r) {
+                $take($r['category_id'] !== null ? (int) $r['category_id'] : null);
+            }
+        }
+        $shipped = fn ($id) => $id === null || isset($shipCategory[(int) $id]);
+        $categoryRows = array_map(
+            fn (array $r) => $shipped($r['parent_id']) ? $r : array_replace($r, ['parent_id' => null]),
+            $rows($conn->table('categories')->whereIn('id', array_keys($shipCategory) ?: [0]),
+                ['id', 'parent_id', 'branch_id', 'code', 'name', 'slug', 'sort_order', 'is_active']),
+        );
+        $productRows = array_map(fn (array $r) => $shipped($r['category_id']) ? $r : array_replace($r, ['category_id' => null, 'is_pos_visible' => 0]), $productRows);
+        $comboRows = array_map(fn (array $r) => $shipped($r['category_id']) ? $r : array_replace($r, ['category_id' => null]), $comboRows);
+        $mappingRows = array_values(array_filter($mappingRows, fn (array $r) => $shipped($r['category_id'])));
 
         return [
             'tenant' => [['tenant_code' => $tenant->tenant_code, 'business_name' => $tenant->business_name, 'currency_code' => $tenant->currency_code]],
@@ -885,18 +983,16 @@ class EdgeBootstrapService
             // CATEGORY-BRANCH-SCOPE-1: the appliance receives its own branch's categories plus the
             // shared ones (branch_id NULL) — the same set its cloud POS would show, so the two
             // cannot disagree about the menu. A category bound to ANOTHER branch is withheld, which
-            // is also what `assertBranchScoping` now insists on for this section.
-            'categories' => $rows($conn->table('categories')->where('is_active', 1)
-                ->where(fn ($q) => $q->whereNull('branch_id')->orWhere('branch_id', $b)),
-                ['id', 'parent_id', 'branch_id', 'code', 'name', 'slug', 'sort_order', 'is_active']),
+            // is also what `assertBranchScoping` now insists on for this section. EDGE-DEALS-MENU-COPY-1: plus every inactive
+            // row of that tree a shipped row points at (see $categoryRows above).
+            'categories' => $categoryRows,
             'units' => $rows($conn->table('units')->where(fn ($q) => $q->where('is_active', 1)->orWhereIn('id', $referencedUnitIds ?: [0])),
                 ['id', 'code', 'name', 'unit_type', 'base_factor', 'is_base', 'is_active']),
             // Products = sellable set PLUS recipe raw-material products (bare config rows), so
             // recipe_ingredients import FK-coherently. Sellable-only sections (variants/barcodes/prices/
-            // modifiers/combos) below stay keyed on the sellable set and are unchanged.
-            'products' => $rows($conn->table('products')->whereIn('id', $apid),
-                ['id', 'category_id', 'unit_id', 'sku', 'name', 'slug', 'product_type', 'item_kind', 'is_pos_visible',
-                 'is_stock_tracked', 'has_variants', 'default_selling_price', 'is_taxable', 'tax_rate_percent', 'image_path', 'status']),
+            // modifiers) below stay keyed on the sellable set and are unchanged. EDGE-DEALS-MENU-COPY-1: plus every deal
+            // component (bare row); a row filed under another branch's category ships uncategorised and hidden ($productRows).
+            'products' => $productRows,
             'product_variants' => $allVariantRows->map(fn ($r) => (array) $r)->all(),
             'product_barcodes' => $rows($conn->table('product_barcodes')->whereIn('product_id', $pid)
                 ->where(fn ($q) => $q->whereNull('product_variant_id')->orWhereIn('product_variant_id', $vid)),
@@ -916,8 +1012,9 @@ class EdgeBootstrapService
             // legacy flat "Deals" pill), so without the column an appliance rendered a different pill set than the Online POS on the same
             // data. Categories export every active row of the branch/shared tree above, so the FK is coherent. Same list for the config
             // refresh (refreshPackage → buildSections); bootstrap schema stays v8 (unreleased cycle) — the applier upserts the row as is.
-            'combos' => $rows($conn->table('combos')->where('branch_id', $b)->whereIn('id', $cid),
-                ['id', 'branch_id', 'category_id', 'code', 'name', 'price', 'sort_order', 'status', 'description']),
+            // EDGE-DEALS-MENU-COPY-1: this branch's deals AND the all-branch ones (branch_id NULL), every status (an inactive deal
+            // still names old bills the returns copy mirrors; the cashier views show active ones only).
+            'combos' => $comboRows,
             'combo_components' => $rows($conn->table('combo_components')->whereIn('combo_id', $cid),
                 ['id', 'combo_id', 'product_id', 'product_variant_id', 'quantity', 'sort_order']),
             // W6 v7: every active method — non-cash rows are DISPLAY-ONLY (Online lists them; Edge shows them disabled). The
@@ -952,8 +1049,9 @@ class EdgeBootstrapService
                  // such columns, so naming them here would fail its config refresh. Add them once every paired appliance runs a
                  // package that carries 2026_11_28_000001 (manifest note). Until then the Branch Server prints today's KOT.
                  'show_order_note', 'show_deal_as_heading', 'customer_font_size', 'is_active']),
-            // same §16 parity rule: routing accepts branch-or-GLOBAL mappings.
-            'category_printer_mappings' => $rows($conn->table('category_printer_mappings')->where(fn ($q) => $q->where('branch_id', $b)->orWhereNull('branch_id')), ['id', 'branch_id', 'terminal_id', 'category_id', 'printer_id', 'print_role', 'order_type', 'reminder_confirm_on_addition', 'is_active']),
+            // same §16 parity rule: routing accepts branch-or-GLOBAL mappings (EDGE-DEALS-MENU-COPY-1: never one for another
+            // branch's category — $mappingRows above).
+            'category_printer_mappings' => $mappingRows,
             'terminal_printer_settings' => $rows($conn->table('terminal_printer_settings')->whereIn('terminal_id', $terminalIds ?: [0]), ['id', 'terminal_id', 'receipt_printer_id', 'kot_printer_id', 'auto_print_receipt', 'auto_print_kot']),
             'service_charge_settings' => $rows($conn->table('service_charge_settings')->where('branch_id', $b), ['id', 'branch_id', 'charge_type', 'charge_value', 'order_types', 'is_taxable', 'is_active']),
             'void_reasons' => $rows($conn->table('void_reasons')->where('is_active', 1), ['id', 'name', 'reason_type', 'requires_manager_approval', 'is_active']),
