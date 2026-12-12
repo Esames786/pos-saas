@@ -77,9 +77,16 @@ function New-EdgeSettings($task) {
 
 function New-EdgeTrigger($task) {
     $trigger = New-ScheduledTaskTrigger -AtStartup
-    if ($task.kind -eq 'periodic' -and $task.repeat_minutes) {
+    # 0.9.3 KEEP-ALIVE: a continuous worker that ENDS (exit 0: a duplicate-start refusal right after a real power cut, while the
+    # old worker's heartbeat still looked fresh) was never started again until the next boot - "restart on failure" acts only on
+    # a non-zero exit (Sandbox R3r, 13 Dec 2026: the authority and print workers ended at boot, nothing restarted them). Same
+    # repetition as a periodic task: IgnoreNew makes it a no-op while the worker runs; a stopped + DISABLED task never fires.
+    $minutes = 0
+    if ($task.kind -eq 'periodic' -and $task.repeat_minutes) { $minutes = [int]$task.repeat_minutes }
+    elseif ($task.kind -eq 'continuous' -and $task.PSObject.Properties['keepalive_minutes'] -and $task.keepalive_minutes) { $minutes = [int]$task.keepalive_minutes }
+    if ($minutes -gt 0) {
         # [TimeSpan]::MaxValue serialises to P99999999DT23H59M59S, rejected by Windows 10 Task Scheduler (found at Khatri 21 Nov 2026)
-        $interval = New-TimeSpan -Minutes ([int]$task.repeat_minutes)
+        $interval = New-TimeSpan -Minutes $minutes
         $repeat = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval $interval `
             -RepetitionDuration (New-TimeSpan -Days 3650)).Repetition
         $trigger.Repetition = $repeat
@@ -221,9 +228,10 @@ function Install-EdgeSelfHealHelper($h) {
         -ExecutionTimeLimit (New-TimeSpan -Days 3650) -MultipleInstances IgnoreNew
     $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
-    Register-ScheduledTask -TaskName $name -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -Principal $principal | Out-Null
+    # 0.9.3: at startup + keep-alive (started again within keepalive_minutes when it has ended; IgnoreNew while it runs)
+    Register-ScheduledTask -TaskName $name -Action $action -Trigger (New-EdgeTrigger $h) -Settings $settings -Principal $principal | Out-Null
     # no run/stop right for the service account on this task (Grant-EdgeTaskControl is not called): nothing but the setup drives it
-    Write-Host ("  registered {0,-28} powershell.exe {1}  (SYSTEM, at startup, continuous)" -f $name, $arguments)
+    Write-Host ("  registered {0,-28} powershell.exe {1}  (SYSTEM, at startup + keep-alive, continuous)" -f $name, $arguments)
     return $true
 }
 

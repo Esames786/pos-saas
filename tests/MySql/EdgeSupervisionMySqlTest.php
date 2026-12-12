@@ -126,6 +126,34 @@ class EdgeSupervisionMySqlTest extends MySqlTenantTestCase
         $this->assertCount(1, array_filter($this->plan(), fn ($t) => $t['artisan_command'] === 'edge:local:print-worker'), 'exactly one print worker (never two agents on one printer)');
     }
 
+    /**
+     * 0.9.3 (Sandbox R3r, 13 Dec 2026): after a real power cut + boot the authority and print workers ended at once (exit 0)
+     * and nothing started them until the next boot. Every continuous process carries a keep-alive (Register-EdgeServices
+     * renders it as a repeating start, a no-op while it runs); the heartbeat loop every minute, inside the Cloud's 150 s.
+     */
+    public function test_every_continuous_process_has_a_keepalive(): void
+    {
+        $plan = $this->plan();
+        $continuous = array_values(array_filter($plan, fn ($t) => $t['kind'] === 'continuous'));
+        $this->assertNotEmpty($continuous);
+        foreach ($continuous as $t) {
+            $this->assertGreaterThan(0, (int) ($t['keepalive_minutes'] ?? 0), $t['name'] . ' has no keep-alive');
+            $this->assertLessThanOrEqual(2, (int) $t['keepalive_minutes'], $t['name']);
+        }
+        $byName = collect($plan)->keyBy('name');
+        $this->assertSame(1, $byName[EdgeSupervisionPlan::HEARTBEAT_TASK]['keepalive_minutes']);
+        $this->assertSame(2, $byName['BingooEdgeAuthorityWorker']['keepalive_minutes']);
+        $this->assertSame(2, $byName['BingooEdgePrintWorker']['keepalive_minutes']);
+        foreach (array_filter($plan, fn ($t) => $t['kind'] === 'periodic') as $t) {
+            $this->assertNull($t['keepalive_minutes'], $t['name'] . ': a periodic task repeats by repeat_minutes only');
+        }
+
+        $helper = app(EdgeSupervisionPlan::class)->selfHealHelper('C:\\Program Files\\Bingoo Edge', 'C:\\ProgramData\\BingooEdge', $plan);
+        $this->assertSame(2, $helper['keepalive_minutes'], 'the SYSTEM helper too');
+        $gateway = app(EdgeSupervisionPlan::class)->gateway('C:\\Program Files\\Bingoo Edge\\gateway\\nginx.exe', 'C:\\ProgramData\\BingooEdge');
+        $this->assertSame(2, $gateway['keepalive_minutes'], 'the LAN gateway too');
+    }
+
     /** P4 §2 — the web runtime: N loopback backends, one listen port each, fronted by the ONE non-artisan gateway process. */
     public function test_p4_web_backends_are_loopback_only_one_port_each_and_the_gateway_owns_the_lan_listener(): void
     {
