@@ -1,8 +1,26 @@
 {
-    "built_at": "2026-12-12T12:59:37+00:00",
+    "built_at": "2026-12-12T20:47:49+00:00",
     "prod_branch": "feat/14d-2-plan-upgrade-requests",
     "prod_branch_head": "618ac787",
     "work": [
+        {
+            "path": "D:/laragon2/www/pos-saas-e10-heal",
+            "branch": "feat/edge-0.9.3",
+            "head": "1d17f9a3",
+            "behind_prod": 0,
+            "ahead_of_prod": 18,
+            "last_commit": "2026-12-13\u00b7fix(edge 0.9.3): Return to Online no longer blocked after more than 200 offline bills",
+            "uncommitted_files": 0
+        },
+        {
+            "path": "D:/laragon2/www/pos-saas-kkasks",
+            "branch": "feat/kk-asks-20261213",
+            "head": "891bb791",
+            "behind_prod": 0,
+            "ahead_of_prod": 2,
+            "last_commit": "2026-12-13\u00b7CATERING-DOC-SAME-LINES-1: proforma and final invoice print each line as the booking confirmation does",
+            "uncommitted_files": 0
+        },
         {
             "path": "D:/laragon2/www/pos-saas",
             "branch": "feat/14d-2-plan-upgrade-requests",
@@ -19,15 +37,6 @@
             "behind_prod": 8,
             "ahead_of_prod": 0,
             "last_commit": "2026-12-12\u00b7docs(system-map): rebuild on ORDER-DAY-NO-1 after merging production (+order_day_counters: 251/441/264/765)",
-            "uncommitted_files": 0
-        },
-        {
-            "path": "D:/laragon2/www/pos-saas-e10-heal",
-            "branch": "feat/edge-0.9.3",
-            "head": "dba45c00",
-            "behind_prod": 0,
-            "ahead_of_prod": 14,
-            "last_commit": "2026-12-12\u00b7edge 0.9.3: a repair with no internet brings the last stock position back from the backup (Switch to Offline no longer waits for the internet)",
             "uncommitted_files": 0
         },
         {
@@ -581,7 +590,7 @@
             "modified": "2026-12-10"
         }
     ],
-    "git": "dba45c00",
+    "git": "1d17f9a3",
     "source": {
         "tenant_db": "pos_test_tenant_edgewt_e10",
         "master_db": "pos_test_master_e10base"
