@@ -1156,7 +1156,10 @@ class EdgeBootstrapService
                 $permissionMap[$permission->uid][] = $permission->name;
             }
         }
-        return collect($users)->map(fn ($u) => [
+        // 0.9.3: never a default branch / counter the Branch Server does not have (FK 1452 refused the whole copy) — EdgeUserBranchReferences.
+        $branchTerminalIds = $conn->table('terminals')->where('branch_id', $branchId)->where('status', 'active')->pluck('id')->map(fn ($v) => (int) $v)->all();
+
+        return collect($users)->map(fn ($u) => EdgeUserBranchReferences::normalise([
             'id' => $u->id, 'employee_code' => $u->employee_code, 'name' => $u->name, 'default_branch_id' => $u->default_branch_id,
             'default_terminal_id' => $u->default_terminal_id, 'status' => $u->status, 'locale' => $u->locale,
             'allowed_order_types' => json_decode($u->allowed_order_types ?: '[]', true) ?: array_keys(\App\Models\Tenant\User::ORDER_TYPES),
@@ -1164,7 +1167,7 @@ class EdgeBootstrapService
             'may_approve_pos' => isset($approverIds[(int) $u->id]) && $u->status === 'active',
             'roles' => $roleMap[$u->id] ?? [],
             'permissions' => collect($permissionMap[$u->id] ?? [])->unique()->sort()->values()->all(),
-        ])->all();
+        ], $branchId, $branchTerminalIds))->all();
     }
 
     /* ── determinism helpers ─────────────────────────────────────────────── */

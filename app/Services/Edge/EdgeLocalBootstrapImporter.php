@@ -164,7 +164,7 @@ class EdgeLocalBootstrapImporter
                 }
                 $section === 'categories'
                     ? $this->insertCategories($rows)
-                    : ($section === 'users' ? $this->insertUsers($rows) : $this->insertRows($table, $rows));
+                    : ($section === 'users' ? $this->insertUsers($rows, $branchId) : $this->insertRows($table, $rows));
             }
 
             $meta->update(['runtime_state' => EdgeLocalMeta::STATE_BOOTSTRAPPED, 'imported_at' => now(), 'last_error' => null]);
@@ -410,7 +410,7 @@ class EdgeLocalBootstrapImporter
      *     effective can() behaviour without needing to export role_has_permissions (documented
      *     denormalisation; role->permission is empty locally, but the user-level gate is exact).
      */
-    private function insertUsers(array $rows): void
+    private function insertUsers(array $rows, int $branchId): void
     {
         $conn = DB::connection(self::CONN);
         $roleIdByName = $conn->table('roles')->where('guard_name', 'tenant')->pluck('id', 'name');
@@ -435,6 +435,8 @@ class EdgeLocalBootstrapImporter
             if (isset($row['allowed_order_types']) && is_array($row['allowed_order_types'])) {
                 $row['allowed_order_types'] = json_encode($row['allowed_order_types']);
             }
+            // 0.9.3: a default branch / counter this Branch Server does not have never refuses the whole copy (FK 1452).
+            $row = EdgeUserBranchReferences::normalise($row, $branchId, $terminalIds ??= $conn->table('terminals')->pluck('id')->map(fn ($v) => (int) $v)->all());
             $conn->table('users')->insert($row);
 
             foreach ($roles as $roleName) {

@@ -174,7 +174,7 @@ class EdgeLocalConfigRefreshApplier
                 $stats[$section] = match ($section) {
                     'branch' => $this->applyBranch($rows),
                     'categories' => $this->upsertCategories($rows),
-                    'users' => $this->upsertUsersAndPermissionGraph($rows),
+                    'users' => $this->upsertUsersAndPermissionGraph($rows, (int) $meta->branch_id),
                     'restaurant_tables' => $this->upsertSection($section, $table, $rows, mergeTableStatus: true),
                     // PHASE 4: identity-keyed customer book (see the three engines).
                     'customers' => $this->upsertCustomers($rows),
@@ -369,7 +369,7 @@ class EdgeLocalConfigRefreshApplier
      * cleared on EVERY refresh exactly as the initial import clears it — a stale role->permission row
      * must never re-grant, via Spatie's role->permission path, a permission the Cloud revoked.
      */
-    private function upsertUsersAndPermissionGraph(array $rows): array
+    private function upsertUsersAndPermissionGraph(array $rows, int $branchId): array
     {
         $conn = DB::connection(self::CONN);
 
@@ -408,6 +408,8 @@ class EdgeLocalConfigRefreshApplier
                 $row['allowed_order_types'] = json_encode($row['allowed_order_types']);
             }
 
+            // 0.9.3: a default branch / counter this Branch Server does not have never refuses the whole refresh (FK 1452).
+            $row = EdgeUserBranchReferences::normalise($row, $branchId, $terminalIds ??= $conn->table('terminals')->pluck('id')->map(fn ($v) => (int) $v)->all());
             $id = (int) $row['id'];
             if (isset($existing[$id])) {
                 $conn->table('users')->where('id', $id)->update($this->mutable($row));
