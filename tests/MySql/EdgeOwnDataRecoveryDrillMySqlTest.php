@@ -13,6 +13,7 @@ use App\Services\Edge\EdgeEnrollmentCrypto;
 use App\Services\Edge\EdgeLocalAuthService;
 use App\Services\Edge\EdgeLocalCustomerService;
 use App\Services\Edge\EdgeLocalPosService;
+use App\Services\Edge\EdgeOperationalBaselineService;
 use App\Services\Edge\EdgeSyncSender;
 use App\Services\Edge\SelfHeal\EdgeJournal;
 use App\Services\Edge\SelfHeal\EdgeOwnDataRecovery;
@@ -150,7 +151,7 @@ class EdgeOwnDataRecoveryDrillMySqlTest extends MySqlTenantTestCase
     }
 
     /** edge:local:db-init (the real command, Migrator path) on an absent schema, then the bootstrap. */
-    private function provisionAppliance(): void
+    private function provisionAppliance(bool $withStockPosition = true): void
     {
         $c = $this->tenantConnection;
         config(['database.connections.edge_local' => array_merge((array) config('database.connections.edge_local', []), [
@@ -188,13 +189,15 @@ class EdgeOwnDataRecoveryDrillMySqlTest extends MySqlTenantTestCase
             }
             $conn->statement('SET FOREIGN_KEY_CHECKS=1');
         });
-        $this->asEdge(function () {
+        $this->asEdge(function () use ($withStockPosition) {
             $this->bindEdgeLocalMeta($this->branchId, 1, $this->cloudTenantId, $this->cloudDeviceUuid, 1);
             DB::connection('tenant')->table('edge_local_meta')->update(['bootstrap_schema' => config('edge.bootstrap_schema'), 'config_schema_version' => config('edge.config_schema'), 'tenant_code' => $this->bridgeTenantCode]);
             foreach ($this->onlinePosParityPermissions() as $permission) {
                 $this->grantEdgePermission($this->userId, $permission);
             }
-            $this->acceptTestBaseline([['product_id' => $this->productId, 'product_variant_id' => null, 'quantity' => 100]]);
+            if ($withStockPosition) {
+                $this->acceptTestBaseline([['product_id' => $this->productId, 'product_variant_id' => null, 'quantity' => 100]]);
+            }
         });
     }
 
@@ -365,5 +368,63 @@ class EdgeOwnDataRecoveryDrillMySqlTest extends MySqlTenantTestCase
             }
             $this->assertSame(count($saleUuids), DB::connection('tenant')->table('sales_orders')->whereIn('sale_uuid', $saleUuids)->count());
         });
+    }
+
+    /** The accepted stock position of the appliance binding (null = none), its on-hand for the drill product, and how many are accepted. */
+    private function stockPosition(): array
+    {
+        return $this->asEdge(function () {
+            $accepted = app(EdgeOperationalBaselineService::class)->currentAccepted();
+
+            return [
+                'uuid' => $accepted?->baseline_uuid,
+                'on_hand' => $accepted ? $this->edgeOnHand((int) $accepted->id, $this->productId) : null,
+                'accepted_rows' => DB::connection('tenant')->table('edge_operational_stock_baselines')->where('status', 'accepted')->count(),
+            ];
+        });
+    }
+
+    public function test_a_standby_rebuild_with_no_internet_gets_the_last_stock_position_back_from_the_backup(): void
+    {
+        // 0.9.3 (Sandbox R4, 12 Dec): the data folder deleted, no internet. The rebuild loaded the kept menu snapshot and the
+        // own data, but no stock position ("no stock position yet") - so Switch to Offline waited for the internet.
+        $this->assertSame('standby', $this->asEdge(fn () => (string) DB::connection('tenant')->table('edge_local_meta')->value('authority_state')));
+        $this->asEdge(fn () => DB::connection('tenant')->table('edge_operational_stock_balances')->where('product_id', $this->productId)->update(['quantity_on_hand' => 73]));
+        $before = $this->stockPosition();
+        $this->assertNotNull($before['uuid']);
+        $this->assertSame(73.0, $before['on_hand']);
+        $this->assertSame(EdgeBackupService::STATUS_COMPLETED, $this->asEdge(fn () => app(EdgeBackupService::class)->backup())->status);
+
+        $this->provisionAppliance(withStockPosition: false);   // MySQL gone: a fresh schema + the snapshot; the Cloud cannot issue a position
+        $this->assertNull($this->stockPosition()['uuid'], 'the rebuilt database has no stock position of its own');
+
+        $result = $this->asEdge(fn () => app(EdgeOwnDataRecovery::class)->restoreInto(null));
+        $this->assertStringContainsString('the last stock position was restored', $result['operational'], json_encode($result));
+        $after = $this->stockPosition();
+        $this->assertSame($before['uuid'], $after['uuid'], 'the same accepted position (same identity): the standby refresh replaces it when the Cloud answers');
+        $this->assertSame(73.0, $after['on_hand'], 'its balances came back exactly');
+        $this->assertSame(1, $after['accepted_rows']);
+
+        // Again: the position is already here - never a second accepted row (that would be authority corruption).
+        $again = $this->asEdge(fn () => app(EdgeOwnDataRecovery::class)->restoreInto(null));
+        $this->assertStringContainsString('the stock position is already here', $again['operational']);
+        $this->assertSame(1, $this->stockPosition()['accepted_rows']);
+    }
+
+    public function test_a_standby_rebuild_from_a_live_capture_takes_the_stock_position_from_the_newest_backup(): void
+    {
+        // A broken but readable database: the standby capture holds only the own tables, so the stock position comes from a backup.
+        $before = $this->stockPosition();
+        $this->assertSame(EdgeBackupService::STATUS_COMPLETED, $this->asEdge(fn () => app(EdgeBackupService::class)->backup())->status);
+        $capture = $this->asEdge(fn () => app(EdgeOwnDataRecovery::class)->captureFromLiveDb());
+        $this->assertTrue($capture['ok'], json_encode($capture));
+        $this->assertArrayNotHasKey('edge_operational_stock_baselines', $capture['counts'], 'a standby capture holds the own tables only');
+
+        $this->provisionAppliance(withStockPosition: false);
+        $result = $this->asEdge(fn () => app(EdgeOwnDataRecovery::class)->restoreInto($capture['file']));
+        $this->assertStringContainsString('the last stock position was restored', $result['operational'], json_encode($result));
+        $this->assertArrayHasKey('stock_position_from_backup', $result['counts']);
+        $this->assertSame($before['uuid'], $this->stockPosition()['uuid']);
+        $this->assertSame(100.0, $this->stockPosition()['on_hand']);
     }
 }

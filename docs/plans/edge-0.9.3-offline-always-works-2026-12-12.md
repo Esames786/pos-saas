@@ -7,8 +7,8 @@ Branch `feat/edge-0.9.3` (from production `618ac787`). Appliance release + small
 
 ## Impact (system map)
 
-- Tables (appliance): `edge_sync_outbox` (lease_owner `backoff:` rows), `users` (default_branch_id / default_terminal_id on import), state file `state/authority.json` (+`switch_after_repair`), `state/returnable-skipped.json` (new file), `edge_operational_stock_baselines` (source_revision moved + `freshness_kind = carried_forward` only inside a Switch to Offline takeover), `edge_local_meta.authority_takeover_freshness` JSON (+`stock_carried_forward`).
-- Tables (Cloud): none changed. Bootstrap users section only.
+- Tables (appliance): `edge_sync_outbox` (lease_owner `backoff:` rows), `users` (default_branch_id / default_terminal_id on import), state file `state/authority.json` (+`switch_after_repair`), `state/returnable-skipped.json` (new file), `edge_operational_stock_baselines` / `_balances` / `_movements` (source_revision moved + `freshness_kind = carried_forward` only inside a Switch to Offline takeover; the last accepted position restored from the backup in standby when the rebuilt database has none), `edge_local_meta.authority_takeover_freshness` JSON (+`stock_carried_forward`).
+- Tables (Cloud): none changed. Bootstrap users section only; `tenant:reset-transactions` now wipes `order_day_counters`.
 - Screens: Branch Server status page `/edge/local/pos/health` (Sync card "Waiting to retry"; returns-copy note); repair notice (login layout). No new screen.
 - Tests: `EdgeOfflineSwitchMySqlTest`, `EdgeHandbackOrchestratorHttpMySqlTest`, `EdgeSyncSenderMySqlTest`, `EdgeApplianceHealthMySqlTest`, `EdgeReturnableDeltaHttpMySqlTest`, `EdgeSelfHealServiceTest`, `EdgeSystemToolsTest`, wizard hosts/MySQL check tests, + new ones below.
 
@@ -25,19 +25,33 @@ Branch `feat/edge-0.9.3` (from production `618ac787`). Appliance release + small
 | 7 | Switch to Offline pressed **during a repair** is kept (state file) and done by itself after the repair, for the same person, after the same checks as the button; dropped after 45 min (`1d60806c`) | plan W5 promised it; Sandbox R5c: the press got 503 and was lost (14 presses) |
 | 8 | Menu copy: a user whose default branch is another branch, or whose default counter is not an active counter of this branch, no longer breaks the copy — Cloud ships this branch / no counter, appliance normalises the same (`7d61423b`). **Cloud part needs a production deploy** to protect 0.9.2 appliances. | FK 1452 on `users`; production today: 0 such users (13 shops, 22 branches, 52 users) — latent |
 | 9 | Stock position after a menu change when the internet is gone: online the switch waits up to 5 min for the Cloud cutover (as before); offline — or after those 5 min — it goes on with the **last stock position**, carried to the new menu revision (same row, `freshness_kind = carried_forward`), shown as a warning and recorded in the takeover audit (`carry_stock_forward`, `stock_carried_forward`). Back in standby the normal stock refresh replaces it with the Cloud position (watermark differs). Never carried: no stock position at all (first install) — that stays the one human action. Known limit: a product added in that last menu change has no stock line → offline it starts at 0, refused only if the branch disallows negative stock. | a menu change just before the internet died left STOCK_AUTHORITY_READY false for good → Switch to Offline blocked |
+| 11 | Stock position after a repair with **no internet**: in standby the restore re-pulled every operational table from the Cloud, the stock position too — with no internet there was none, so Switch to Offline waited ("no stock position yet"). Now the binding's last ACCEPTED position (balances + movements) comes back from the hourly backup (or, after a live capture, from the newest backup) — only when the rebuilt database has none, never a second accepted row, never another binding's. The standby refresh replaces it when the Cloud answers. | Sandbox R4 12 Dec: healed alone in 5 min, PINs ok, then the switch waited 7 min for the internet |
+| 12 | `tenant:reset-transactions`: `order_day_counters` (ORDER-DAY-NO-1) is wiped with its orders — it was unclassified, so the fail-closed reset refused to run on every tenant since 7fc1eba6 (nothing deleted). **Cloud side → production deploy.** | full MySQL suite 12 Dec: 4 reset tests red |
 
 ## To do
 
 | # | Fix | Proof |
 |---|---|---|
-| 10 | Sandbox kit R5: close the offline shift before Return to Online (designed rule F11/OPEN_SHIFTS), so the countdown-without-Cloud and press-during-repair parts really start from standby | R5 run 12 Dec: a/heal parts proven, b/c never started from standby |
+| 10 | Sandbox kit: before Return to Online also settle the held bills and the open table carried over from the Cloud (OPEN_TABLES / HELD_CHECKS are designed blockers), so R6 and R3 end in standby; R2: sample the appliance every 2 s around the MySQL stop and keep its own log | run all-20261212-144526: R6 back_to_standby false (1 table + 2 held bills), R3 knock-on (still local_active), R2 MySQL back before a 20 s beat saw it down |
 
-## Sandbox proof so far (fresh091-20261212-121536, production code fff7aead)
+## Sandbox proof on the 0.9.3 package (all-20261212-144526, branch 20ddd38f — before fixes 9 and 11)
+
+| Drill | Result |
+|---|---|
+| R1 update 0.9.0 → 0.9.3 over a corrupt database | PASS |
+| R2 MySQL crash + stop | heartbeats ≤ 24 s, never fenced, Windows restarted MySQL in 8 s, MySQL back by itself; FAIL only on "Cloud saw sick" (MySQL came back before a beat saw it down — kit) |
+| R5 Switch to Offline | PASS — cooperative 6 s; countdown with no Cloud 142 s by itself; pressed during a repair: ONE press, kept, done after the repair; back online each time |
+| R4 data folder deleted, no internet | healed with nobody in 5 min from the kept snapshot + journal, PINs ok, no takeover without a press; FAIL: the switch then waited for the internet (no stock position) → fix 11 |
+| R6 1,000 offline bills, MySQL wiped while offline | every bill on the Cloud exactly once (1000/1000, dup 0), healed with nobody in 5 min (isElevated fix proven), PINs ok; FAIL only back_to_standby (kit, item 10) |
+| R3 power cut while writing | all 29,939 committed rows kept, CHECK TABLE 219/219 ok; FAIL knock-on (still local_active from R6) |
+| R7 Detach / Re-attach | PASS |
+| R8 email alert | PASS |
+
+## Earlier Sandbox proof (fresh091-20261212-121536, production code fff7aead)
 
 - Switch to Offline with the Cloud answering: **9 s** (first proof on 0.9.x).
 - Self-repair while OFFLINE: rebuilt in ~2¾ min, stayed offline, the open shift kept.
 - Return to Online refused while the offline shift is open — by design (close the offline shift with the cash count first).
-- Not yet proven: countdown without Cloud; press during repair; 1,000 offline bills + MySQL wiped (R6 running).
 
 ## Owner-facing rules to tell
 

@@ -163,6 +163,10 @@ class EdgeOwnDataRecovery implements EdgeOwnDataRecoveryContract
             $counts['source'] = $merged['counts'];
             $authority = $merged['authority'];
             $operational = $merged['operational'];
+            // 0.9.3: a standby LIVE capture holds only the own tables — the stock position comes from the newest backup that has one.
+            if ($isLive && str_ends_with($operational, EdgeRestoreService::STANDBY_NO_STOCK_IN_SOURCE)) {
+                $operational = $this->standbyStockFromBackups($counts) ?? $operational;
+            }
             foreach ($merged['failed'] as $table => $error) {
                 $missing[] = "source:{$table}: {$error}";
                 if (in_array($table, EdgeRestoreService::OWN_TABLES, true)) {
@@ -278,6 +282,31 @@ class EdgeOwnDataRecovery implements EdgeOwnDataRecoveryContract
         } catch (Throwable) {
             return $journalCount;
         }
+    }
+
+    /**
+     * 0.9.3: the binding's last accepted stock position from the newest decryptable backup that holds one (standby rebuild
+     * from a live capture). Returns the operational outcome, or null when no backup could give it back.
+     */
+    private function standbyStockFromBackups(array &$counts): ?string
+    {
+        foreach ($this->backups->backupFiles() as $file) {
+            try {
+                $tables = (array) ($this->backups->decodeAndVerify($file)['tables'] ?? []);
+            } catch (Throwable) {
+                continue;
+            }
+            $stockCounts = [];
+            $r = $this->restore->mergeStandbyStockPosition($tables, $stockCounts);
+            if (str_ends_with($r, EdgeRestoreService::STANDBY_NO_STOCK_IN_SOURCE)) {
+                continue;
+            }
+            $counts['stock_position_from_backup'] = ['file' => basename($file)] + $stockCounts;
+
+            return $r;
+        }
+
+        return null;
     }
 
     /** @return array{0: ?array, 1: string, 2: list<string>} */
