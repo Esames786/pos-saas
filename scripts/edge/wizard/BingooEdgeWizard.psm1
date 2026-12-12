@@ -402,6 +402,19 @@ function Get-WizCloudClockSkew($ctx) {
     return [int][Math]::Round(($cloud - (Get-Date).ToUniversalTime()).TotalSeconds)
 }
 
+# The "MySQL" line of Check this PC (0.9.3). The Branch Server's OWN service is never "another MySQL": an update listed
+# BingooEdgeMySQL itself as "other MySQL services found" with a WARN (a live branch, 11 Dec) although nothing was wrong.
+function Get-WizMySqlCheck([string]$Mode, [string[]]$ServiceNames, [string]$OwnName) {
+    $names = @($ServiceNames | Where-Object { $_ })
+    $own = @($names | Where-Object { $_ -eq $OwnName })
+    $others = @($names | Where-Object { $_ -ne $OwnName })
+    if ($Mode -eq 'install' -and $own.Count -gt 0) { return @{ Level = 'warn'; Message = "$OwnName already exists - it will be reused (its root password is needed)" } }
+    if ($others.Count -gt 0) { return @{ Level = 'warn'; Message = ('other MySQL services found: ' + ($others -join ', ') + ' - Bingoo Edge uses its own and never touches them') } }
+    if ($own.Count -gt 0) { return @{ Level = 'ok'; Message = "the Branch Server's own database ($OwnName) is kept; its saved password is reused" } }
+    if ($Mode -eq 'install') { return @{ Level = 'ok'; Message = 'will be installed from the package' } }
+    return @{ Level = 'ok'; Message = 'existing server per answers' }
+}
+
 function Test-WizPrerequisites($ctx) {
     $checks = New-Object System.Collections.ArrayList
     $mode = Get-WizValue $ctx.Answers 'mysql.mode' 'install'
@@ -461,12 +474,9 @@ function Test-WizPrerequisites($ctx) {
         [void]$checks.Add((New-WizCheck 'ports' 'Ports free' $(if ((Get-WizValue $ctx.Answers 'services.register' $true)) { 'fail' } else { 'warn' }) ('in use: ' + $list + ' - never stop the Online Print Agent; ask before changing anything')))
     }
 
-    $mysqlSvc = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'mysql|maria' })
-    if ($mode -eq 'install' -and ($mysqlSvc | Where-Object { $_.Name -eq (Get-WizValue $ctx.Answers 'mysql.service_name' 'BingooEdgeMySQL') })) {
-        [void]$checks.Add((New-WizCheck 'mysql' 'MySQL' 'warn' 'BingooEdgeMySQL already exists - it will be reused (its root password is needed)'))
-    } elseif ($mysqlSvc.Count -gt 0) {
-        [void]$checks.Add((New-WizCheck 'mysql' 'MySQL' 'warn' ('other MySQL services found: ' + (($mysqlSvc | ForEach-Object { $_.Name }) -join ', ') + ' - Bingoo Edge uses its own')))
-    } else { [void]$checks.Add((New-WizCheck 'mysql' 'MySQL' 'ok' $(if ($mode -eq 'install') { 'will be installed from the package' } else { 'existing server per answers' }))) }
+    $mysqlNames = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'mysql|maria' } | ForEach-Object { [string]$_.Name })
+    $m = Get-WizMySqlCheck $mode $mysqlNames ([string](Get-WizValue $ctx.Answers 'mysql.service_name' 'BingooEdgeMySQL'))
+    [void]$checks.Add((New-WizCheck 'mysql' 'MySQL' $m.Level $m.Message))
 
     $vc = Test-WizPrereqs $ctx
     if ($vc.Code -eq 0) { [void]$checks.Add((New-WizCheck 'vcredist' 'Visual C++ runtime' 'ok' $vc.Message)) }
