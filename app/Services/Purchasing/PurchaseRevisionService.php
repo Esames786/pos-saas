@@ -58,10 +58,14 @@ final class PurchaseRevisionService
     ) {}
 
     /**
-     * Why this receipt cannot be edited or voided here, in words for the person; null when it can. Reads only.
-     * Each refusal is a case v1 does not correct by itself (plan §3), with what to do instead.
+     * Why this receipt cannot be edited (or, with $action VOID, voided) here, in words for the person; null when it can.
+     * Reads only. Each refusal is a case v1 does not correct by itself (plan §3), with what to do instead.
+     *
+     * PURCHASE-VOID-STOCK-COST-1: a receipt whose items were later made purchase-only (inventory:expense-purchase-stock moved
+     * their cost out of 1400 on the bill date and wrote the stock out) can be VOIDED — the void undoes that cost entry too and
+     * moves no stock. Editing it stays refused: void it and post it again.
      */
-    public function blockedReason(GoodsReceipt $grn): ?string
+    public function blockedReason(GoodsReceipt $grn, string $action = GoodsReceiptRevision::EDIT): ?string
     {
         $db = DB::connection('tenant');
         $grn->loadMissing('lines');
@@ -78,8 +82,9 @@ final class PurchaseRevisionService
         if ($db->table('purchase_returns')->where('goods_receipt_id', $grn->id)->where('status', '!=', 'cancelled')->exists()) {
             return 'Goods from this receipt were returned to the supplier, so it can no longer be edited.';
         }
-        if ($db->table('journal_entries')->where('source_type', 'grn_line_stock_expense')->whereIn('source_id', $grn->lines->pluck('id'))->exists()) {
-            return 'An earlier stock correction already covers this receipt, so it cannot be edited here.';
+        if ($action !== GoodsReceiptRevision::VOID
+            && $db->table('journal_entries')->where('source_type', 'grn_line_stock_expense')->whereIn('source_id', $grn->lines->pluck('id'))->exists()) {
+            return 'An earlier stock correction already covers this receipt, so it cannot be edited here. Void it and post it again.';
         }
 
         $bill = PurchaseBill::query()->where('goods_receipt_id', $grn->id)->first();
@@ -189,7 +194,7 @@ final class PurchaseRevisionService
                 throw ValidationException::withMessages(['revision_no' => 'Someone else changed this receipt a moment ago. Open it again and redo your change.']);
             }
             $bill = PurchaseBill::query()->where('goods_receipt_id', $grn->id)->lockForUpdate()->first();
-            if ($why = $this->blockedReason($grn)) {
+            if ($why = $this->blockedReason($grn, $action)) {
                 throw new RuntimeException($why);
             }
             Supplier::query()->whereKey($grn->supplier_id)->lockForUpdate()->firstOrFail();
@@ -238,14 +243,19 @@ final class PurchaseRevisionService
             $posted = null;
             $released = 0.0;
             $recostUndone = false;
+            $stockCostUndone = false;
             if ($bill) {
-                [$reversed, $posted, $released, $recostUndone] = $this->reinvoice($grn->fresh('lines'), $bill, $before, $new, $revision, $isVoid, $label, $dateMode, $userId);
+                [$reversed, $posted, $released, $recostUndone, $stockCostUndone] = $this->reinvoice($grn->fresh('lines'), $bill, $before, $new, $revision, $isVoid, $label, $dateMode, $userId);
             }
             if ($released > self::CENT) {
                 $changes[] = 'Rs ' . number_format($released, 2) . ' already paid came off this invoice and is now "Not on any invoice" for this supplier.';
             }
             if ($recostUndone) {
                 $changes[] = 'The earlier cost correction on this invoice was undone with it, so its cost is counted once.';
+            }
+            if ($stockCostUndone) {
+                $changes[] = 'Its items were already written off to cost earlier (purchase-only), so that cost entry was undone '
+                    . 'with it and no stock moved now.';
             }
 
             $revision->update([
@@ -273,9 +283,14 @@ final class PurchaseRevisionService
         $all = $isVoid || ($charges && ($anyChanged || abs((float) $before['extra_charges'] - (float) $new['extra_charges']) > 0.00005));
 
         $key = fn ($productId, $variantId) => $productId . ':' . ($variantId ?? 0);
+        // PURCHASE-VOID-STOCK-COST-1: an item whose stock from this receipt was already written out to cost (purchase-only
+        // since) has nothing of it left to take back — its value leaves with the cost entry undone in reinvoice().
+        $writtenOff = $grn->lines->whereIn('id', $this->stockCostLineIds($grn))
+            ->map(fn ($l) => $key($l->product_id, $l->product_variant_id))->unique()->all();
         $groups = $grn->lines->filter(fn ($l) => $l->affects_stock !== false)
             ->filter(fn ($l) => $all || $changedLine((int) $l->id))
-            ->map(fn ($l) => $key($l->product_id, $l->product_variant_id))->unique()->values()->all();
+            ->map(fn ($l) => $key($l->product_id, $l->product_variant_id))->unique()
+            ->reject(fn ($k) => in_array($k, $writtenOff, true))->values()->all();
 
         // 1. this receipt's entries for those items come back out, at the cost they came in at
         foreach (StockLedger::query()->where('reference_type', GoodsReceipt::class)->where('reference_id', $grn->id)
@@ -331,7 +346,8 @@ final class PurchaseRevisionService
     /**
      * The invoice follows the receipt: lines, totals, what is paid on it, the supplier ledger and the GL.
      *
-     * @return array{0: list<int>, 1: ?JournalEntry, 2: float, 3: bool} reversed journal ids, the journal posted, credit released, a recost undone
+     * @return array{0: list<int>, 1: ?JournalEntry, 2: float, 3: bool, 4: bool} reversed journal ids, the journal posted, credit released,
+     *     a recost undone, a stock-to-cost entry undone
      */
     private function reinvoice(GoodsReceipt $grn, PurchaseBill $bill, array $before, array $new, GoodsReceiptRevision $revision,
         bool $isVoid, string $label, ?string $dateMode, ?int $userId): array
@@ -433,11 +449,16 @@ final class PurchaseRevisionService
         // head first booked) is in force for it too. The corrected invoice posts on its lines' cost_account_id, which
         // that recost already pointed at the new head; left standing, the recost would count the cost twice there and
         // push the old head below zero. So it is reversed with the rest, on the same day.
+        // PURCHASE-VOID-STOCK-COST-1: on a void, the stock-to-cost entry of each of its lines (Dr cost head / Cr 1400, on the
+        // bill date) is in force for it too: the invoice's reversal takes its value back out of 1400, so that entry is
+        // reversed with it, on the same day — the cost leaves the cost head and 1400 nets to nothing. (Edit refuses these.)
         $revisionIds = GoodsReceiptRevision::query()->where('goods_receipt_id', $grn->id)->pluck('id');
+        $stockCostLines = $isVoid ? $this->stockCostLineIds($grn) : [];
         $inForce = JournalEntry::query()->where('is_reversal', false)->where('status', 'posted')
             ->where(fn ($q) => $q->where(fn ($q) => $q->where('source_type', 'purchase_bill')->where('source_id', $bill->id))
                 ->orWhere(fn ($q) => $q->where('source_type', 'purchase_bill_revision')->whereIn('source_id', $revisionIds))
-                ->orWhere(fn ($q) => $q->where('source_type', 'purchase_bill_recost')->where('source_id', $bill->id)))
+                ->orWhere(fn ($q) => $q->where('source_type', 'purchase_bill_recost')->where('source_id', $bill->id))
+                ->orWhere(fn ($q) => $q->where('source_type', 'grn_line_stock_expense')->whereIn('source_id', $stockCostLines ?: [0])))
             ->whereNotExists(fn ($q) => $q->from('journal_entries as r')->whereColumn('r.reversed_entry_id', 'journal_entries.id'))
             ->orderBy('id')->get();
         $reversed = [];
@@ -455,7 +476,22 @@ final class PurchaseRevisionService
             }
         }
 
-        return [$reversed, $posted, $released, $inForce->contains('source_type', 'purchase_bill_recost')];
+        return [$reversed, $posted, $released, $inForce->contains('source_type', 'purchase_bill_recost'),
+            $inForce->contains('source_type', 'grn_line_stock_expense')];
+    }
+
+    /**
+     * PURCHASE-VOID-STOCK-COST-1 — the lines of this receipt whose cost inventory:expense-purchase-stock moved out of 1400
+     * (source grn_line_stock_expense = GRN line id) and that is still in force (not reversed).
+     *
+     * @return list<int>
+     */
+    private function stockCostLineIds(GoodsReceipt $grn): array
+    {
+        return JournalEntry::query()->where('source_type', 'grn_line_stock_expense')->where('is_reversal', false)
+            ->where('status', 'posted')->whereIn('source_id', $grn->lines->pluck('id')->all() ?: [0])
+            ->whereNotExists(fn ($q) => $q->from('journal_entries as r')->whereColumn('r.reversed_entry_id', 'journal_entries.id'))
+            ->pluck('source_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
     /** The receipt (and invoice) as numbers — the revision's before / after. */

@@ -36,7 +36,8 @@
                     <a href="{{ url('/goods-receipts/' . $goodsReceipt->id) }}?edit=1" class="btn btn-primary" data-grn-edit>&#9998; Edit</a>
                 @endif
             @endcan
-            @if($goodsReceipt->bill && ! ($blocked ?? null))
+            {{-- PURCHASE-VOID-STOCK-COST-1: Void follows its own refusal — a receipt Edit refuses may still be voided. --}}
+            @if($goodsReceipt->bill && ! ($voidBlocked ?? null))
                 @can('tenant.goods-receipts.void')
                     <button type="button" class="btn btn-outline-danger" data-bs-toggle="collapse" data-bs-target="#grn-void-panel"
                             aria-controls="grn-void-panel" data-grn-void>Void</button>
@@ -55,11 +56,11 @@
 
 @if(($editOn ?? false) && $goodsReceipt->status === 'posted' && ($blocked ?? null))
     <div class="alert alert-light border small" data-grn-blocked>
-        <strong>Edit / Void:</strong> {{ $blocked }}
+        <strong>{{ ($voidBlocked ?? null) ? 'Edit / Void:' : 'Edit:' }}</strong> {{ $blocked }}
     </div>
 @endif
 
-@if(($editOn ?? false) && $goodsReceipt->bill && $goodsReceipt->status === 'posted' && ! ($blocked ?? null))
+@if(($editOn ?? false) && $goodsReceipt->bill && $goodsReceipt->status === 'posted' && ! ($voidBlocked ?? null))
     @can('tenant.goods-receipts.void')
         <div class="collapse mb-3 {{ $errors->has('void') || $errors->has('void_reason') || $errors->has('void_date_mode') ? 'show' : '' }}" id="grn-void-panel">
             <form method="POST" action="{{ url('/goods-receipts/' . $goodsReceipt->id . '/void') }}" class="card card-body border-danger" data-grn-void-form>
@@ -67,7 +68,12 @@
                 <input type="hidden" name="revision_no" value="{{ (int) $goodsReceipt->revision_no }}">
                 <h5 class="mb-1">Void {{ $goodsReceipt->grn_no }} and its invoice {{ $goodsReceipt->bill->bill_no }}</h5>
                 <p class="small text-muted mb-3">
+                    @if($blocked ?? null)
+                        {{-- PURCHASE-VOID-STOCK-COST-1: only a receipt whose items were written off to cost gets here with Edit refused. --}}
+                        Its items were already written off to cost earlier, so no stock moves; that cost comes off with it. The invoice
+                    @else
                     The goods it brought in come back out of stock today. The invoice
+                    @endif
                     ({{ number_format((float) $goodsReceipt->bill->grand_total, 2) }}) comes off the supplier's account.
                     Anything already paid on it stays with the supplier as "Not on any invoice". Both stay on record as voided.
                 </p>
