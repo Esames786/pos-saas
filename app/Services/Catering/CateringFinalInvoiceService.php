@@ -505,7 +505,11 @@ class CateringFinalInvoiceService
                     'service_time' => $event->service_time,
                     'venue' => $event->venue,
                     'pax' => $event->pax,
-                    'lines' => $estimate->lines->map(fn ($line) => [
+                    // CATERING-DOC-SAME-LINES-1 (client, 12 Dec: "Golden — leg thai" was on the booking confirmation and
+                    // missing on the proforma sent after full payment): every line carries what the booking confirmation
+                    // prints for it — the instructions (managed + free note), the material line, the Complimentary tag —
+                    // in the same course order, so the customer's papers never disagree.
+                    'lines' => \App\Support\Catering\CourseOrder::sort($estimate->lines)->map(fn ($line) => [
                         'item_name' => $line->item_name,
                         'item_name_ur' => $line->item_name_ur,
                         'quantity' => (float) $line->quantity,
@@ -513,6 +517,9 @@ class CateringFinalInvoiceService
                         'rate' => (float) $line->rate,
                         'amount' => (float) $line->amount,
                         'instructions' => $line->instructions,
+                        'instruction_summary' => $line->instructionSummary(),
+                        'materials' => $line->materialSummary(),
+                        'complimentary' => $line->hasQuotedRateOverride() && (float) $line->rate === 0.0,
                     ])->values()->all(),
                     'advances' => $advances->map(fn ($advance) => [
                         'received_date' => $advance->received_date->toDateString(),

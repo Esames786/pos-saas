@@ -63,6 +63,9 @@
     table.items td { padding: 4px 8px; border-bottom: 1px solid #e5e7eb; vertical-align: top; line-height: 1.35; }
     table.items tr:nth-child(even) td { background: #f9fafb; }
     .item-ur { color: #374151; font-size: 18px; }
+    /* CATERING-DOC-SAME-LINES-1 — the booking confirmation's own two styles (estimate-body). */
+    .line-mats-inline { font-size: 10px; color: #4b5563; margin-top: 2px; line-height: 1.5; }
+    .compl-tag { font-size: 10px; color: #166534; font-weight: bold; }
     .totals { width: 46%; margin-{{ $isUr ? 'right' : 'left' }}: auto; margin-top: 10px; border-collapse: collapse; }
     .totals td { padding: 3px 8px; }
     .totals .k { color: #6b7280; }
@@ -182,11 +185,15 @@
             <th class="num" style="width: 70px;">{{ $t('Qty', 'مقدار') }}</th>
             <th style="width: 60px;">{{ $t('Unit', 'یونٹ') }}</th>
             <th>{{ $t('Item', 'آئٹم') }}</th>
+            <th style="width: 20%;">{{ $t('Instructions', 'ہدایات') }}</th>
             <th class="num" style="width: 85px;">{{ $t('Rate', 'ریٹ') }}</th>
             <th class="num" style="width: 100px;">{{ $t('Amount', 'رقم') }}</th>
         </tr>
     </thead>
     <tbody>
+        {{-- CATERING-DOC-SAME-LINES-1: each line shows what the booking confirmation shows for it — instructions, the
+             material line, Complimentary. An invoice issued before 13 Dec 2026 has only the free note in its snapshot
+             (immutable), so that is what it shows. --}}
         @foreach(($s['lines'] ?? []) as $line)
         <tr>
             <td>{{ $loop->iteration }}</td>
@@ -201,7 +208,12 @@
                         <div class="item-ur ur">{{ $line['item_name_ur'] }}</div>
                     @endif
                 @endif
+                @if(!empty($line['complimentary']))
+                    <div class="compl-tag">{{ $t('Complimentary', 'اعزازی') }}</div>
+                @endif
+                @include('tenant.catering.documents.partials.line-materials', ['materials' => $line['materials'] ?? []])
             </td>
+            <td>{{ $line['instruction_summary'] ?? $line['instructions'] ?? '' }}</td>
             <td class="num">{{ number_format($line['rate'], 2) }}</td>
             <td class="num">{{ number_format($line['amount'], 2) }}</td>
         </tr>
