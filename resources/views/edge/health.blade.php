@@ -273,7 +273,7 @@
                 @php($f = $report['freshness'][$key] ?? null)
                 <tr>
                     <td>{{ $label }}</td>
-                    <td class="{{ ($f['ok'] ?? false) ? 'ok' : 'warn' }}">{{ $f === null ? '—' : (($f['ok'] ?? false) ? 'current' : 'stale') }}@if(!empty($f['reasons']))<div class="muted">{{ implode('; ', $f['reasons']) }}</div>@endif</td>
+                    <td class="{{ ($f['ok'] ?? false) ? 'ok' : 'warn' }}">{{ $f === null ? '—' : (($f['ok'] ?? false) ? 'current' : 'stale') }}@if(!empty($f['reasons']))<div class="muted">{{ implode('; ', $f['reasons']) }}</div>@endif @if(!empty($f['note']))<div class="warn">{{ $f['note'] }}</div>@endif</td>
                     <td class="muted">{{ $f['refreshed_at'] ?? '—' }}</td>
                 </tr>
             @endforeach

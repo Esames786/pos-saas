@@ -281,7 +281,7 @@ class EdgeApplianceHealthService
         ] as $key => [$class, $wm, $seen, $at]) {
             try {
                 $fr = app($class)->freshness();
-                $out[$key] = ['ok' => (bool) ($fr['ok'] ?? false), 'watermark' => $this->short($meta->{$wm} ?? null), 'watermark_seen' => $this->short($meta->{$seen} ?? null), 'refreshed_at' => optional($meta->{$at})->toIso8601String(), 'reasons' => (array) ($fr['reasons'] ?? [])];
+                $out[$key] = ['ok' => (bool) ($fr['ok'] ?? false), 'watermark' => $this->short($meta->{$wm} ?? null), 'watermark_seen' => $this->short($meta->{$seen} ?? null), 'refreshed_at' => optional($meta->{$at})->toIso8601String(), 'reasons' => (array) ($fr['reasons'] ?? []), 'note' => $fr['note'] ?? null];
             } catch (Throwable $e) {
                 $out[$key] = ['ok' => false, 'error' => get_class($e)];
             }

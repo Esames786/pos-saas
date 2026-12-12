@@ -200,6 +200,30 @@ class EdgeApplianceHealthMySqlTest extends MySqlTenantTestCase
         }
     }
 
+    /** 0.9.3: an Online bill the returns copy could not store is named on the status page (it cannot be returned offline). */
+    public function test_a_skipped_online_bill_is_named_on_the_report_and_the_page(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'e093-health-' . bin2hex(random_bytes(4));
+        config(['edge.state.dir' => $dir]);
+        try {
+            $this->assertNull($this->report()['freshness']['returnable']['note'] ?? null, 'nothing skipped, no note');
+            app(\App\Services\Edge\EdgeReturnableSkipList::class)->record('full', [4711 => 'SQLSTATE 23000: a foreign key constraint fails'], []);
+            $note = $this->report()['freshness']['returnable']['note'] ?? null;
+            $this->assertSame('1 Online bill could not be stored (cannot be returned offline); retried automatically', $note);
+
+            $user = \App\Models\Tenant\User::on('tenant')->find($this->userId);
+            $html = $this->actingAs($user, 'tenant')->withSession(['edge_login_epoch' => 1, 'edge_credential_version' => 1])->get('/edge/local/pos/health');
+            if ($html->getStatusCode() === 200) {
+                $this->assertStringContainsString($note, $html->getContent());
+            } else {
+                $this->assertContains($html->getStatusCode(), [302, 401], 'the page is guarded, never a 500');
+            }
+        } finally {
+            @unlink($dir . DIRECTORY_SEPARATOR . \App\Services\Edge\EdgeReturnableSkipList::FILE);
+            @rmdir($dir);
+        }
+    }
+
     public function test_the_appliance_env_file_editor_persists_keys_atomically_and_preserves_the_rest(): void
     {
         $path = sys_get_temp_dir() . '/edge-env-' . uniqid() . '/appliance.env';

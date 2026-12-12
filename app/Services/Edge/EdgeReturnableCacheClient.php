@@ -57,6 +57,10 @@ class EdgeReturnableCacheClient
     public function cursor(): ?string
     {
         try {
+            // 0.9.3: a sale this appliance could not store waits for a FULL package (a delta resends it only when it changes)
+            if (app(EdgeReturnableSkipList::class)->fullPullDue()) {
+                return null;
+            }
             $meta = ($this->context ?? app(EdgeBranchContext::class))->current();
             $cursor = $meta?->getAttribute('returnable_cache_cursor');
             if (! is_string($cursor) || $cursor === '') {
