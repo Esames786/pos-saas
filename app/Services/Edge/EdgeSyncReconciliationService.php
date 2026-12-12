@@ -65,13 +65,41 @@ class EdgeSyncReconciliationService
      * @param  array<string,array>  $cloudStatuses  keyed by sale_uuid (see class doc)
      * @return array<int,array{sale_uuid:string,classification:string,local_state:?string,cloud_status:?string,detail:string}>
      */
-    public function reconcile(array $cloudStatuses): array
+    /** The Cloud answers at most this many uuids per reconciliation query (EdgeSyncReconciliationApiController::MAX_ROWS). */
+    public const QUERY_CHUNK = 200;
+
+    /**
+     * 0.9.3 — which outbox rows a reconciliation asks the Cloud about: every row not acknowledged yet (a lost ACK or a refusal
+     * lives there; oldest first, bounded) plus the newest acknowledged ones (drift check). An acknowledged row outside that window
+     * was verified when its ACK arrived (same sale_uuid + content_hash): it is not "missing on the Cloud". Was: only the newest
+     * 200 rows were asked about but EVERY row was judged, so after more than 200 offline bills the older ones always looked
+     * missing and Return to Online stayed blocked (RECONCILIATION_NOT_CLEAN) — Sandbox drill R6, 1,000 offline bills.
+     *
+     * @return list<string>
+     */
+    public function uuidsToCheck(int $maxOpen = 800, int $recentAcknowledged = self::QUERY_CHUNK): array
+    {
+        $open = EdgeSyncOutbox::query()->where('state', '!=', EdgeSyncOutbox::STATE_ACKNOWLEDGED)->orderBy('id')->limit($maxOpen)->pluck('sale_uuid')->all();
+        $recent = EdgeSyncOutbox::query()->where('state', EdgeSyncOutbox::STATE_ACKNOWLEDGED)->orderByDesc('id')->limit($recentAcknowledged)->pluck('sale_uuid')->all();
+
+        return array_values(array_unique(array_map('strval', array_merge($open, $recent))));
+    }
+
+    /**
+     * @param  array<string,array>  $cloudStatuses  the Cloud's answer, keyed by uuid
+     * @param  list<string>|null  $onlyUuids  judge only these local rows (the ones the Cloud was asked about); null = every row
+     */
+    public function reconcile(array $cloudStatuses, ?array $onlyUuids = null): array
     {
         $findings = [];
         $seenCloud = [];
+        $only = $onlyUuids === null ? null : array_flip(array_map('strval', $onlyUuids));
 
         foreach (EdgeSyncOutbox::query()->orderBy('id')->get() as $row) {
             $saleUuid = (string) $row->sale_uuid;
+            if ($only !== null && ! isset($only[$saleUuid])) {
+                continue;   // not asked about this time: no Cloud answer is not "missing on the Cloud"
+            }
             $cloud = $cloudStatuses[$saleUuid] ?? null;
             $seenCloud[$saleUuid] = true;
 
