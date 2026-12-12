@@ -576,10 +576,19 @@ class EdgeAuthorityService
                 $failed = array_keys(array_filter($gates, fn ($ok) => ! $ok));
                 $staleAccepted = false;
                 $staleWarning = false;
+                $stockCarried = null;
                 if ($switch !== null) {
                     // W5: freshness is a warning on the Switch to Offline, never a refusal.
                     $staleWarning = ! $freshness['ok'];
                     $failed = array_values(array_diff($failed, ['STANDBY_FRESH_ENOUGH']));
+                    // 0.9.3: the switch decided the stock position lapsed only by a menu change the Cloud cannot repair now — the last
+                    // known position is carried to the current revision (EdgeOperationalBaselineService::carryForwardLapsed), never refused.
+                    if (! empty($switch['carry_stock_forward']) && in_array('STOCK_AUTHORITY_READY', $failed, true)) {
+                        $stockCarried = $this->baselines->carryForwardLapsed();
+                        if ($stockCarried !== null) {
+                            $failed = array_values(array_diff($failed, ['STOCK_AUTHORITY_READY']));
+                        }
+                    }
                     if ($switch['safe_moment'] === self::SAFE_COOPERATIVE) {
                         if (! $this->cloudAcknowledgedEdge($meta)) {
                             throw new RuntimeException('Local Mode cannot start — the Cloud has not acknowledged the cooperative switch (holder edge).');
@@ -615,6 +624,7 @@ class EdgeAuthorityService
                         'safe_moment' => $switch['safe_moment'] ?? self::SAFE_LAPSED,
                         'switch_request_id' => $switch['request_id'] ?? null,
                         'warnings' => $switch['warnings'] ?? [],
+                        'stock_carried_forward' => $stockCarried,
                         'confirmed_by' => $by,
                         'reasons' => $freshness['reasons'],
                         // F1 — RETURN_CACHE_WATERMARK at takeover: which returnable-sale truth offline returns validate against.

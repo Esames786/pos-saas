@@ -7,10 +7,10 @@ Branch `feat/edge-0.9.3` (from production `618ac787`). Appliance release + small
 
 ## Impact (system map)
 
-- Tables (appliance): `edge_sync_outbox` (lease_owner `backoff:` rows), `users` (default_branch_id / default_terminal_id on import), state file `state/authority.json` (+`switch_after_repair`), `state/returnable-skipped.json` (new file).
+- Tables (appliance): `edge_sync_outbox` (lease_owner `backoff:` rows), `users` (default_branch_id / default_terminal_id on import), state file `state/authority.json` (+`switch_after_repair`), `state/returnable-skipped.json` (new file), `edge_operational_stock_baselines` (source_revision moved + `freshness_kind = carried_forward` only inside a Switch to Offline takeover), `edge_local_meta.authority_takeover_freshness` JSON (+`stock_carried_forward`).
 - Tables (Cloud): none changed. Bootstrap users section only.
 - Screens: Branch Server status page `/edge/local/pos/health` (Sync card "Waiting to retry"; returns-copy note); repair notice (login layout). No new screen.
-- Tests: `EdgeSyncSenderMySqlTest`, `EdgeApplianceHealthMySqlTest`, `EdgeReturnableDeltaHttpMySqlTest`, `EdgeSelfHealServiceTest`, `EdgeSystemToolsTest`, wizard hosts/MySQL check tests, + new ones below.
+- Tests: `EdgeOfflineSwitchMySqlTest`, `EdgeHandbackOrchestratorHttpMySqlTest`, `EdgeSyncSenderMySqlTest`, `EdgeApplianceHealthMySqlTest`, `EdgeReturnableDeltaHttpMySqlTest`, `EdgeSelfHealServiceTest`, `EdgeSystemToolsTest`, wizard hosts/MySQL check tests, + new ones below.
 
 ## Done (commits on feat/edge-0.9.3)
 
@@ -24,12 +24,12 @@ Branch `feat/edge-0.9.3` (from production `618ac787`). Appliance release + small
 | 6 | Offline bills to the Cloud: one bill the Cloud does not accept steps aside (1, 2, 4 … 15 min), the bills behind it go at once; status page shows "Waiting to retry" + the Cloud's reason (`7b7f572a`) | queue was oldest-first: one refused bill held up every bill behind it |
 | 7 | Switch to Offline pressed **during a repair** is kept (state file) and done by itself after the repair, for the same person, after the same checks as the button; dropped after 45 min (`1d60806c`) | plan W5 promised it; Sandbox R5c: the press got 503 and was lost (14 presses) |
 | 8 | Menu copy: a user whose default branch is another branch, or whose default counter is not an active counter of this branch, no longer breaks the copy — Cloud ships this branch / no counter, appliance normalises the same (`7d61423b`). **Cloud part needs a production deploy** to protect 0.9.2 appliances. | FK 1452 on `users`; production today: 0 such users (13 shops, 22 branches, 52 users) — latent |
+| 9 | Stock position after a menu change when the internet is gone: online the switch waits up to 5 min for the Cloud cutover (as before); offline — or after those 5 min — it goes on with the **last stock position**, carried to the new menu revision (same row, `freshness_kind = carried_forward`), shown as a warning and recorded in the takeover audit (`carry_stock_forward`, `stock_carried_forward`). Back in standby the normal stock refresh replaces it with the Cloud position (watermark differs). Never carried: no stock position at all (first install) — that stays the one human action. Known limit: a product added in that last menu change has no stock line → offline it starts at 0, refused only if the branch disallows negative stock. | a menu change just before the internet died left STOCK_AUTHORITY_READY false for good → Switch to Offline blocked |
 
 ## To do
 
 | # | Fix | Proof |
 |---|---|---|
-| 9 | Stock authority after a menu change when the internet is gone: STOCK_AUTHORITY_READY lapses with every config revision until a stock cutover succeeds; offline it can never succeed → Switch to Offline blocked | design needed (stock/money → full suite). Option: allow the last accepted baseline when the Cloud is unreachable, flagged "stock X min old" |
 | 10 | Sandbox kit R5: close the offline shift before Return to Online (designed rule F11/OPEN_SHIFTS), so the countdown-without-Cloud and press-during-repair parts really start from standby | R5 run 12 Dec: a/heal parts proven, b/c never started from standby |
 
 ## Sandbox proof so far (fresh091-20261212-121536, production code fff7aead)

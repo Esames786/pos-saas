@@ -187,6 +187,48 @@ class EdgeOperationalBaselineService
         return $baseline;
     }
 
+    /**
+     * EDGE 0.9.3 — the binding's accepted baseline when it lapsed ONLY because a config refresh moved the revision past it (the
+     * stock cutover for the new revision needs the Cloud and has not happened yet), else null.
+     */
+    public function lapsedByRevision(): ?object
+    {
+        $meta = $this->context->tryCurrent();
+        if ($meta === null) {
+            return null;
+        }
+        $baseline = $this->acceptedForBinding((int) $meta->branch_id, (string) $meta->device_uuid, (int) $meta->activation_epoch, lock: false);
+
+        return $baseline !== null && (string) $baseline->source_revision !== (string) $meta->source_revision ? $baseline : null;
+    }
+
+    /**
+     * EDGE 0.9.3 — inside a Switch to Offline's takeover transaction ONLY (owner rule: offline always works): the lapsed baseline
+     * becomes the stock position of the current revision — the LAST KNOWN position, recorded as `carried_forward` and shown as a
+     * warning. Not a replacement (the same row, the same baseline_uuid, its movements kept); the next standby refresh after the
+     * return to Online replaces it with the Cloud's position as always. Returns what moved, or null when nothing was lapsed.
+     *
+     * @return array{baseline_uuid:string, from_revision:string, to_revision:string}|null
+     */
+    public function carryForwardLapsed(): ?array
+    {
+        $meta = $this->context->tryCurrent();
+        if ($meta === null || DB::connection('tenant')->transactionLevel() < 1) {
+            return null;
+        }
+        $baseline = $this->acceptedForBinding((int) $meta->branch_id, (string) $meta->device_uuid, (int) $meta->activation_epoch, lock: true);
+        if ($baseline === null || (string) $baseline->source_revision === (string) $meta->source_revision) {
+            return null;
+        }
+        DB::connection('tenant')->table('edge_operational_stock_baselines')->where('id', (int) $baseline->id)->update([
+            'source_revision' => (string) $meta->source_revision,
+            'freshness_kind' => 'carried_forward',
+            'updated_at' => now(),
+        ]);
+
+        return ['baseline_uuid' => (string) $baseline->baseline_uuid, 'from_revision' => (string) $baseline->source_revision, 'to_revision' => (string) $meta->source_revision];
+    }
+
     /** (#2/#3) resolve by the FULL binding; >1 accepted row is corruption and FAILS CLOSED (never first()). */
     private function acceptedForBinding(int $branchId, string $deviceUuid, int $epoch, bool $lock): ?object
     {

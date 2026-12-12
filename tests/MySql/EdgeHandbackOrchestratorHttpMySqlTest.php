@@ -229,8 +229,11 @@ class EdgeHandbackOrchestratorHttpMySqlTest extends MySqlTenantTestCase
         $this->assertContains('CONNECTION_NOT_STABLE', $this->blockerCodes(), 'no acknowledged heartbeat yet');
 
         $this->reconnectStable(); // the worker drains: the Cloud refuses this envelope terminally (or keeps it pending)
-        $state = (string) $this->outbox()->state;
-        $this->assertContains($state, [EdgeSyncOutbox::STATE_FAILED_PERMANENT, EdgeSyncOutbox::STATE_PENDING], "state {$state}");
+        $row = $this->outbox();
+        $state = (string) $row->state;
+        // 0.9.3: an envelope the Cloud does not accept steps aside (leased by a `backoff:` owner, retried by itself) — still unsent.
+        $steppedAside = $state === EdgeSyncOutbox::STATE_LEASED && str_starts_with((string) $row->lease_owner, 'backoff:');
+        $this->assertTrue($steppedAside || in_array($state, [EdgeSyncOutbox::STATE_FAILED_PERMANENT, EdgeSyncOutbox::STATE_PENDING], true), "state {$state} owner {$row->lease_owner}");
         $codes = $this->blockerCodes();
         $this->assertNotEmpty(array_intersect(['PERMANENT_SYNC_FAILURE', 'OUTBOX_PENDING'], $codes), json_encode($codes));
         $r = $this->asEdge(fn () => $this->orchestrator()->run('supervisor'));

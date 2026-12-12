@@ -434,4 +434,76 @@ class EdgeOfflineSwitchMySqlTest extends MySqlTenantTestCase
         $this->assertNull($this->switch()->pending());
         $this->assertArrayNotHasKey(EdgeOfflineSwitchService::AFTER_REPAIR_KEY, $this->file());
     }
+
+    /** A config refresh applied just now: the accepted stock position belongs to the previous menu revision (cutover pending). */
+    private function menuChangedBeforeStockCutover(): void
+    {
+        DB::connection('tenant')->table('edge_local_meta')->update(['source_revision' => 'rev-after-menu-change-' . uniqid()]);
+        $this->assertFalse($this->authority()->gates()['STOCK_AUTHORITY_READY'], 'the stock position lapsed with the menu revision');
+    }
+
+    private function acceptedBaseline(): object
+    {
+        return DB::connection('tenant')->table('edge_operational_stock_baselines')->where('status', 'accepted')->first();
+    }
+
+    /**
+     * 0.9.3 — the owner changed a price, the Branch Server applied the new menu, and the Internet died before the stock cutover for
+     * that revision could be fetched. STOCK_AUTHORITY_READY can never come back without the Cloud — before, the switch stopped at
+     * "connect this PC to the Internet". Now it completes with the last stock position, carried forward and shown as a warning.
+     */
+    public function test_a_menu_change_just_before_the_internet_dies_never_blocks_the_switch(): void
+    {
+        $this->assertTrue($this->beat()['ok']);
+        $before = $this->acceptedBaseline();
+        $this->menuChangedBeforeStockCutover();
+        $this->online = false;
+        $this->at(70);
+        $this->assertFalse($this->beat()['ok']);
+
+        $this->switch()->request('Switch Owner (SH1)', $this->userId);
+        $this->assertSame('countdown', $this->switch()->advance('test-worker')['phase'] ?? null);
+        $this->at(25);                             // the countdown ends — nobody presses anything
+        $step = $this->switch()->advance('test-worker');
+
+        $this->assertSame('done', $step['status'] ?? null, json_encode($step));
+        $this->assertSame('local_active', $this->state());
+        $after = $this->acceptedBaseline();
+        $this->assertSame([(string) $before->baseline_uuid, (string) $this->meta()->source_revision, 'carried_forward'],
+            [(string) $after->baseline_uuid, (string) $after->source_revision, (string) $after->freshness_kind], 'the same baseline, carried to the new revision');
+        $this->assertTrue($this->authority()->gates()['STOCK_AUTHORITY_READY'], 'the Branch Server can sell (stock position = the last known one)');
+        $this->assertSame((string) $before->source_revision, $this->freshnessRecord()['stock_carried_forward']['from_revision'] ?? null);
+        $this->assertContains(EdgeOfflineSwitchService::WARNING_STOCK_CARRIED, $this->file()['takeover']['warnings'] ?? []);
+    }
+
+    public function test_online_a_lapsed_stock_position_waits_for_the_cloud_first_then_is_carried_forward(): void
+    {
+        $this->assertTrue($this->beat()['ok']);
+        $this->menuChangedBeforeStockCutover();
+        $this->switch()->request('Switch Owner (SH1)', $this->userId);
+
+        $this->assertSame('preparing', $this->switch()->advance('test-worker')['phase'] ?? null, 'online: the Cloud gets its chance to send the new stock position');
+        $this->assertSame('standby', $this->state());
+
+        $this->at(EdgeOfflineSwitchService::PREPARING_MAX_SECONDS + 5);
+        $this->assertTrue($this->beat()['ok']);
+        $step = $this->switch()->advance('test-worker');
+        $this->assertSame('done', $step['status'] ?? null, json_encode($step));
+        $this->assertSame('local_active', $this->state());
+        $this->assertSame('carried_forward', (string) $this->acceptedBaseline()->freshness_kind);
+    }
+
+    public function test_a_stock_position_that_was_never_there_is_still_the_one_human_action(): void
+    {
+        // Carrying forward needs a LAST position: a box that never had one still names the action (connect to the Internet once).
+        DB::connection('tenant')->table('edge_operational_stock_baselines')->update(['status' => 'superseded', 'superseded_at' => now()]);
+        $this->assertTrue($this->beat()['ok']);
+        $this->online = false;
+        $this->at(70);
+        $this->switch()->request('Switch Owner (SH1)', $this->userId);
+        $step = $this->switch()->advance('test-worker');
+        $this->assertSame('needs_action', $step['phase'] ?? null, json_encode($step));
+        $this->assertStringContainsString('no stock position yet', (string) $step['action']);
+        $this->assertSame('standby', $this->state());
+    }
 }

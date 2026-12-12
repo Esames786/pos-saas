@@ -94,6 +94,9 @@ class EdgeOfflineSwitchService
 
     public const AFTER_REPAIR_TTL_MINUTES = 45;
 
+    /** 0.9.3: the warning when the switch carries the last stock position across a menu change (Cloud unreachable). */
+    public const WARNING_STOCK_CARRIED = 'Stock: the last stock position from before the latest menu change is used (the Cloud could not send the new one). It is corrected by itself when the Internet is back.';
+
     public function __construct(
         private readonly EdgeAuthorityService $authority,
         private readonly EdgeBranchContext $context,
@@ -449,18 +452,33 @@ class EdgeOfflineSwitchService
         $blocking = array_values(array_filter(array_keys(self::ACTIONS), fn ($g) => ($gates[$g] ?? true) === false));
         $lastAck = $this->authority->lastAckAt($meta, $file);
         $online = $this->ackIsRecent($lastAck);
+        // 0.9.3 (owner rule: offline always works): STOCK_AUTHORITY_READY is false ONLY because a menu change moved the revision past
+        // the stock position (its cutover needs the Cloud). Online the worker's own standby work fixes it (preparing, up to
+        // PREPARING_MAX_SECONDS); offline — or when that did not help — the switch goes on with the LAST stock position, carried
+        // forward at the commit and shown as a warning.
+        $carryStock = false;
+        if (in_array('STOCK_AUTHORITY_READY', $blocking, true) && app(EdgeOperationalBaselineService::class)->lapsedByRevision() !== null) {
+            $since = ! empty($t['preparing_since']) ? Carbon::parse((string) $t['preparing_since'])->getTimestamp() : null;
+            if (! $online || ($since !== null && now()->getTimestamp() - $since >= self::PREPARING_MAX_SECONDS)) {
+                $blocking = array_values(array_diff($blocking, ['STOCK_AUTHORITY_READY']));
+                $carryStock = true;
+            }
+        }
         if ($blocking !== []) {
             return $this->waitForGates($id, $t, $blocking, $online);
         }
         $warnings = $this->freshnessWarnings();
+        if ($carryStock) {
+            $warnings[] = self::WARNING_STOCK_CARRIED;
+        }
 
         // Safe moment, form 1: the Cloud already holds the branch for us (an earlier cooperative ack, or a restart mid-switch).
         if ($this->authority->cloudAcknowledgedEdge($meta)) {
-            return $this->finish($id, $t, EdgeAuthorityService::SAFE_COOPERATIVE, $warnings, true);
+            return $this->finish($id, $t, EdgeAuthorityService::SAFE_COOPERATIVE, $warnings, true, $carryStock);
         }
         // Safe moment, form 2: the lease lapsed on this clock (the countdown ended).
         if ($this->authority->cloudLeaseLapsedLocally()) {
-            return $this->finish($id, $t, EdgeAuthorityService::SAFE_LAPSED, $warnings, false);
+            return $this->finish($id, $t, EdgeAuthorityService::SAFE_LAPSED, $warnings, false, $carryStock);
         }
 
         if ($online) {
@@ -472,7 +490,7 @@ class EdgeOfflineSwitchService
                 'since' => $check['since'], 'heal' => EdgeLocalDbHealthProbe::healSummary($file)]);
             $hb = $this->authority->heartbeat($health, EdgeAuthorityStateFile::WRITER_SWITCH, EdgeAuthorityService::LOCAL_ACTIVE);
             if (($hb['ok'] ?? false) && ($hb['holder'] ?? null) === 'edge') {
-                return $this->finish($id, $t, EdgeAuthorityService::SAFE_COOPERATIVE, $warnings, true);
+                return $this->finish($id, $t, EdgeAuthorityService::SAFE_COOPERATIVE, $warnings, true, $carryStock);
             }
             if (! ($hb['ok'] ?? false) && ($hb['failure_code'] ?? null) === 'EDGE_DETACHED') {
                 return $this->failDetached($id, null);
@@ -511,7 +529,7 @@ class EdgeOfflineSwitchService
         return ['acted' => false, 'status' => self::PENDING, 'phase' => self::PHASE_NEEDS_ACTION, 'gates' => $blocking, 'action' => $action];
     }
 
-    private function finish(string $id, array $t, string $safeMoment, array $warnings, bool $pullMirror): array
+    private function finish(string $id, array $t, string $safeMoment, array $warnings, bool $pullMirror, bool $carryStock = false): array
     {
         $attempts = (int) ($t['attempts'] ?? 0) + 1;
         $this->updateRecord(['phase' => self::PHASE_FINISHING, 'attempts' => $attempts, 'action' => null, 'warnings' => $warnings,
@@ -527,7 +545,7 @@ class EdgeOfflineSwitchService
             }
         }
         try {
-            $r = $this->authority->completeSwitch((string) ($t['requested_by'] ?? 'switch'), $safeMoment, ['request_id' => $id, 'warnings' => $warnings, 'live_state' => $mirror]);
+            $r = $this->authority->completeSwitch((string) ($t['requested_by'] ?? 'switch'), $safeMoment, ['request_id' => $id, 'warnings' => $warnings, 'live_state' => $mirror, 'carry_stock_forward' => $carryStock]);
         } catch (RuntimeException $e) {
             return $this->finishFailed($id, $t, $safeMoment, $attempts, $e);
         }
