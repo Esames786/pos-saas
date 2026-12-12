@@ -329,9 +329,12 @@ class EdgeReturnSyncHttpMySqlTest extends MySqlTenantTestCase
         $c = $this->cloudCounts();
         $this->assertSame(0, $c['returns'] + $c['stock_in'] + $c['journals'] + $c['cashbank_out'] + $c['ledger'], 'nothing half-posted: ' . json_encode($c));
         $this->assertSame('exception', $this->asCloud(fn () => DB::connection('tenant')->table('edge_inbound_return_ingestions')->value('status')));
-        $this->assertSame(EdgeSyncOutbox::STATE_PENDING, $this->asEdge(fn () => DB::connection('tenant')->table('edge_sync_outbox')->where('envelope_schema_version', EdgeReturnEnvelopeBuilder::SCHEMA)->value('state')), 'the event stays pending for a retry');
+        // 0.9.3: retryable = it steps aside (a backoff lease) so it never holds up the events behind it; retried by itself.
+        $this->assertSame(EdgeSyncOutbox::STATE_LEASED, $this->asEdge(fn () => DB::connection('tenant')->table('edge_sync_outbox')->where('envelope_schema_version', EdgeReturnEnvelopeBuilder::SCHEMA)->value('state')), 'the event waits for a retry');
+        $this->assertStringStartsWith('backoff:', $this->asEdge(fn () => (string) DB::connection('tenant')->table('edge_sync_outbox')->where('envelope_schema_version', EdgeReturnEnvelopeBuilder::SCHEMA)->value('lease_owner')));
         // Healthy again: the next tick delivers the return exactly once.
         config(['edge.testing.fail_after_official_return' => false]);
+        Carbon::setTestNow(now()->addSeconds(\App\Services\Edge\EdgeSyncSender::rowRetryDelaySeconds(1) + 1));
         $t = $this->tick();
         $c = $this->cloudCounts();
         $this->assertSame(1, $c['returns'], json_encode($t['work']));
