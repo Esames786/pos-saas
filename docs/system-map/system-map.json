@@ -1,5 +1,5 @@
 {
-    "built_at": "2026-12-12T10:22:04+00:00",
+    "built_at": "2026-12-12T12:59:37+00:00",
     "prod_branch": "feat/14d-2-plan-upgrade-requests",
     "prod_branch_head": "618ac787",
     "work": [
@@ -24,10 +24,10 @@
         {
             "path": "D:/laragon2/www/pos-saas-e10-heal",
             "branch": "feat/edge-0.9.3",
-            "head": "32eb0d78",
+            "head": "dba45c00",
             "behind_prod": 0,
-            "ahead_of_prod": 10,
-            "last_commit": "2026-12-12\u00b7edge 0.9.3: a menu change just before the internet dies never blocks Switch to Offline (last stock position carried, flagged)",
+            "ahead_of_prod": 14,
+            "last_commit": "2026-12-12\u00b7edge 0.9.3: a repair with no internet brings the last stock position back from the backup (Switch to Offline no longer waits for the internet)",
             "uncommitted_files": 0
         },
         {
@@ -581,7 +581,7 @@
             "modified": "2026-12-10"
         }
     ],
-    "git": "32eb0d78",
+    "git": "dba45c00",
     "source": {
         "tenant_db": "pos_test_tenant_edgewt_e10",
         "master_db": "pos_test_master_e10base"
