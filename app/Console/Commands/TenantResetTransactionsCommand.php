@@ -46,6 +46,9 @@ class TenantResetTransactionsCommand extends Command
         'sales_return_lines', 'sales_returns', 'sales_order_rider_assignments', 'sales_order_lines',
         // PLACE-LEARNING-1: the evidence goes with its orders; the learned places stay (like every delivery place).
         'delivery_place_sightings', 'sales_orders',
+        // ORDER-DAY-NO-1: the per-day DI/TA/DL/QS counters go with the orders they numbered;
+        // after a reset the next order of the day starts again at 1.
+        'order_day_counters',
         'sales_ledgers', 'manager_approvals', 'print_jobs', 'restaurant_table_sessions',
         'print_prepares', // PRINT-PREPARE-1 (canonical 2b054814): agent-side PDF preparation cache (FK printers, cleaned daily) — transactional like print_jobs
         // OFFLINE EDGE (Cloud side): the exactly-once registry of Branch-Server sales applied into the
