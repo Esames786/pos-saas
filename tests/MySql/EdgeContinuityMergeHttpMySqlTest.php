@@ -452,6 +452,49 @@ class EdgeContinuityMergeHttpMySqlTest extends MySqlTenantTestCase
         $this->assertSame('acknowledged', $this->asEdge(fn () => DB::connection('tenant')->table('edge_sync_outbox')->where('sale_uuid', $this->cloudOrderUuid)->value('state')));
     }
 
+    /**
+     * WEBSITE ORDER (12 Dec 2026, Sandbox drill R5): a website order is held online with NO creator (created_by_user_id NULL —
+     * nobody at a till made it; every website order on production looks like this). Adopted and paid offline, the Cloud completed
+     * it in place but posted its stock as user 0: the foreign key refused the stock row, the bill was answered "not enough stock"
+     * and retried forever, and Return to Online stayed blocked. Now it is recorded once, under the person who took the money.
+     */
+    public function test_a_website_order_with_no_creator_paid_offline_lands_once_under_the_offline_cashier(): void
+    {
+        $webUuid = (string) Str::ulid();
+        $webId = $this->asCloud(function () use ($webUuid) {
+            $id = $this->makeSale($this->branchId, ['sale_no' => 'SO-WEB-1', 'sale_uuid' => $webUuid, 'order_source' => 'website', 'terminal_id' => $this->t1,
+                'shift_id' => $this->cloudShiftId, 'order_type' => 'delivery', 'status' => 'held', 'subtotal' => 150, 'grand_total' => 150, 'inventory_posted' => 0,
+                'created_by_user_id' => null, 'business_date' => DB::connection('tenant')->table('shifts')->where('id', $this->cloudShiftId)->value('business_date')]);
+            $this->makeSaleLine($id, $this->biryani, ['line_uuid' => (string) Str::ulid(), 'product_name' => 'Biryani', 'quantity' => 1, 'unit_price' => 150, 'line_total' => 150, 'kot_sent' => 0, 'kot_sent_quantity' => 0]);
+
+            return $id;
+        });
+        $this->assertSame('refreshed:initial', $this->tick()['work']['stock']);
+        $this->asEdge(fn () => app(LiveStateMirror::class)->apply($this->cloudLiveState()));
+        $adopted = $this->goLocalAndAdopt();
+        $this->assertSame(1, $adopted['held_sales'], json_encode($adopted));
+        $this->asEdge(function () use ($webUuid) {
+            $user = User::on('tenant')->find($this->userId);
+            $order = SalesOrder::on('tenant')->where('sale_uuid', $webUuid)->firstOrFail();
+            $settled = app(EdgeLocalPosService::class)->settleHeldSale((int) $order->id, ['client_uuid' => (string) Str::uuid(), 'payments' => [['payment_method_id' => $this->cashMethodId, 'amount' => 150]]], $user, $this->t1);
+            $this->assertSame('paid', $settled->status);
+        });
+
+        $this->bridgeFailures = [];
+        $this->tick();
+        $row = $this->asEdge(fn () => DB::connection('tenant')->table('edge_sync_outbox')->where('sale_uuid', $webUuid)->first(['state', 'last_error']));
+        $this->assertSame('acknowledged', $row->state, 'the Cloud accepted it at once: ' . $row->last_error);
+        $this->asCloud(function () use ($webId, $webUuid) {
+            $c = DB::connection('tenant');
+            $o = $c->table('sales_orders')->where('id', $webId)->first();
+            $this->assertSame(['paid', $this->userId, 1, 'SO-WEB-1'], [$o->status, (int) $o->created_by_user_id, (int) $o->inventory_posted, $o->sale_no], 'completed in place, under the offline cashier');
+            $this->assertSame(1, $c->table('sales_orders')->where('sale_uuid', $webUuid)->count(), 'never a second copy');
+            $this->assertSame(1, $c->table('sale_payments')->where('sales_order_id', $webId)->count(), 'one payment');
+            $this->assertSame([$this->userId], $c->table('stock_ledgers')->where('reference_type', 'sales_order')->where('reference_id', $webId)->pluck('created_by_user_id')->map(fn ($v) => (int) $v)->all(),
+                'the stock row names a real user (was user 0, refused by the foreign key)');
+        });
+    }
+
     /** R4 — cancelled ONLINE just before the cut but sold and paid offline: the paid bill is the truth, recorded as sold. */
     public function test_an_order_cancelled_online_after_the_copy_but_paid_offline_is_recorded_as_sold(): void
     {
