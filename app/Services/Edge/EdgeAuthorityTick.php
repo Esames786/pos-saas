@@ -191,6 +191,7 @@ class EdgeAuthorityTick
             if ($outcome === 'idle' || $outcome === 'retry' || $outcome === 'reject') {
                 break; // nothing to send, or a transport problem — do not spin inside one tick
             }
+            // 0.9.3 'deferred': that event stepped aside (the Cloud did not accept it yet) — the next one goes now
             $sent++;
         }
 

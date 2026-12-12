@@ -226,18 +226,22 @@ class EdgeTerminalRefusalIdentityMySqlTest extends MySqlTenantTestCase
         $this->goLocal();
         $sale = $this->localSale($this->burgerId, 1, 100.0);
 
-        // A Cloud 500 (server failure) is transient: released for a bounded retry, never parked, never acknowledged.
+        // A Cloud 500 (server failure) is transient: a bounded retry, never parked, never acknowledged. 0.9.3: it steps aside for
+        // EdgeSyncSender::rowRetryDelaySeconds() (a backoff lease) so one envelope the Cloud keeps failing never holds up the rest.
         $this->bridgeFailures = ['sync/sales' => 'error'];
         $t = $this->tick();
         $this->assertSame(1, (int) ($t['work']['outcomes']['retry'] ?? 0), json_encode($t['work']));
         $row = $this->row($sale);
-        $this->assertSame('pending', $row->state);
+        $this->assertSame(EdgeSyncOutbox::STATE_LEASED, $row->state);
+        $this->assertStringStartsWith('backoff:', (string) $row->lease_owner);
+        $this->assertNull($row->acknowledged_at);
         $this->assertSame(1, (int) $row->attempts);
         $this->assertStringContainsString('HTTP 500', (string) $row->last_error);
         $this->assertSame(0, $this->asCloud(fn () => DB::connection('tenant')->table('sales_orders')->count()));
 
-        // Healthy: applied exactly once, acknowledged.
+        // Healthy once its wait is over: applied exactly once, acknowledged.
         $this->bridgeFailures = [];
+        \Illuminate\Support\Carbon::setTestNow(now()->addSeconds(\App\Services\Edge\EdgeSyncSender::rowRetryDelaySeconds(1) + 1));
         $this->tick();
         $this->assertSame('acknowledged', $this->row($sale)->state);
         $this->assertSame(1, $this->asCloud(fn () => DB::connection('tenant')->table('sales_orders')->count()));

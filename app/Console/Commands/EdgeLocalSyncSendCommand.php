@@ -41,7 +41,7 @@ class EdgeLocalSyncSendCommand extends Command
 
         $owner = gethostname() . ':' . getmypid();
         $max = max(1, (int) $this->option('max'));
-        $counts = ['acknowledged' => 0, 'retry' => 0, 'terminal' => 0, 'reject' => 0];
+        $counts = ['acknowledged' => 0, 'retry' => 0, 'deferred' => 0, 'terminal' => 0, 'reject' => 0];
 
         for ($i = 0; $i < $max; $i++) {
             $outcome = $sender->sendNext($owner);
@@ -49,11 +49,15 @@ class EdgeLocalSyncSendCommand extends Command
                 break;
             }
             $counts[$outcome] = ($counts[$outcome] ?? 0) + 1;
+            if ($outcome === 'retry') {
+                break; // 0.9.3: the Cloud cannot be reached / answered 5xx — never the same request again and again in one run
+            }
+            // 'deferred' / 'reject': that event stepped aside — the next one is sent now
         }
 
         $this->info(sprintf(
-            'Sync transport: %d acknowledged, %d retryable, %d terminal, %d rejected.',
-            $counts['acknowledged'], $counts['retry'], $counts['terminal'], $counts['reject']
+            'Sync transport: %d acknowledged, %d retryable, %d set aside, %d terminal, %d rejected.',
+            $counts['acknowledged'], $counts['retry'], $counts['deferred'], $counts['terminal'], $counts['reject']
         ));
 
         return self::SUCCESS;

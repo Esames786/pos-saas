@@ -315,8 +315,19 @@ class EdgeApplianceHealthService
             if ($failed > 0) {
                 $problems[] = $failed . ' event(s) permanently refused by the Cloud — supervisor review required.';
             }
+            // 0.9.3: events that stepped aside (the Cloud did not accept them yet) — retried by themselves, shown so a person
+            // can see why; the others keep going.
+            $aside = fn () => $q()->where('state', EdgeSyncOutbox::STATE_LEASED)->where('lease_owner', 'like', 'backoff:%');
+            $waiting = (int) $aside()->count();
+            $waitingList = $aside()->orderBy('id')->limit(5)->get(['sale_uuid', 'envelope_schema_version', 'attempts', 'last_error', 'lease_expires_at'])
+                ->map(fn ($r) => ['uuid' => (string) $r->sale_uuid, 'family' => (string) $r->envelope_schema_version, 'attempts' => (int) $r->attempts,
+                    'error' => mb_substr((string) $r->last_error, 0, 160), 'retry_at' => $r->lease_expires_at ? Carbon::parse($r->lease_expires_at)->toIso8601String() : null])->all();
+            if ((int) $aside()->where('attempts', '>=', 3)->count() > 0) {
+                $problems[] = $waiting . ' event(s) not accepted by the Cloud yet — retried automatically; the others are sent. See Sync to Cloud for the reason.';
+            }
 
             return [
+                'outbox_waiting_retry' => $waiting, 'waiting_retry' => $waitingList,
                 'outbox_pending' => $pending, 'outbox_leased' => $leased, 'outbox_failed_permanent' => $failed, 'outbox_acknowledged' => $acked,
                 'last_acknowledged_at' => $lastAck ? Carbon::parse($lastAck)->toIso8601String() : null,
                 'oldest_pending_at' => $oldestPending ? Carbon::parse($oldestPending)->toIso8601String() : null,
