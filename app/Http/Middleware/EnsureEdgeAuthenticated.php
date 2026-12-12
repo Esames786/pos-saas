@@ -41,6 +41,16 @@ class EnsureEdgeAuthenticated
         // the same way by the exception renderer (bootstrap/app.php).
         $repair = EdgeLocalRepairNotice::fromStateFile();
         if ($repair->healRunning()) {
+            // 0.9.3: Switch to Offline pressed now is KEPT (state file) and done by itself after the repair — the session's user id
+            // is read from the session store (no database); who may switch is checked when the database answers again.
+            if ($request->isMethod('POST') && $request->is('edge/local/pos/authority/switch-offline') && (string) $request->input('confirm') === 'yes') {
+                $guard = auth('tenant');
+                $userId = $guard instanceof \Illuminate\Auth\SessionGuard ? (int) $request->session()->get($guard->getName(), 0) : 0;
+                if (\App\Services\Edge\EdgeOfflineSwitchService::noteDuringRepair($userId)) {
+                    $repair = EdgeLocalRepairNotice::fromStateFile();
+                }
+            }
+
             return $repair->toResponse($request);
         }
         if (! auth('tenant')->check()) {

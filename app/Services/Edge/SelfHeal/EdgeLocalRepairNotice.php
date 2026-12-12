@@ -131,7 +131,8 @@ final class EdgeLocalRepairNotice
         $phase = $this->healRunning() ? (string) $this->heal['phase'] : null;
         $selling = ($this->state['edge_state'] ?? null) === 'local_active' ? 'branch_server' : 'cloud';
         $t = is_array($this->state['takeover'] ?? null) ? $this->state['takeover'] : null;
-        $switchPending = $t !== null && ($t['source'] ?? 'switch') === 'switch' && in_array($t['status'] ?? null, ['pending', 'completing'], true);
+        $switchPending = ($t !== null && ($t['source'] ?? 'switch') === 'switch' && in_array($t['status'] ?? null, ['pending', 'completing'], true))
+            || is_array($this->state[\App\Services\Edge\EdgeOfflineSwitchService::AFTER_REPAIR_KEY] ?? null); // 0.9.3: pressed during this repair
         $needsHelp = $phase === null && $this->needsHelp();
 
         $step = null;

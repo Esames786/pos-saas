@@ -386,4 +386,52 @@ class EdgeOfflineSwitchMySqlTest extends MySqlTenantTestCase
         $this->assertSame(['cloud', 'standby'], [$this->file()['holder_seen'], $this->file()['edge_state']]);
         $this->assertSame('standby', $this->state());
     }
+
+    private function allowSwitch(): void
+    {
+        $user = \App\Models\Tenant\User::on('tenant')->findOrFail($this->userId);
+        $user->givePermissionTo(\Spatie\Permission\Models\Permission::findOrCreate(\App\Http\Controllers\Edge\EdgeLocalAuthorityControlController::PERMISSION, 'tenant'));
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+    }
+
+    /** 0.9.3 — a press kept during a repair (EnsureEdgeAuthenticated) is done by the worker once the database answers: ONE press. */
+    public function test_a_press_kept_during_a_repair_becomes_the_switch_after_it(): void
+    {
+        $this->allowSwitch();
+        $this->assertTrue($this->beat()['ok']);
+        $this->stateFile()->merge(['heal' => ['phase' => 'schema', 'started_at' => now()->toIso8601String()]], 'heal');
+        $this->assertTrue(EdgeOfflineSwitchService::noteDuringRepair($this->userId, $this->stateFile()));
+        $this->stateFile()->merge(['heal' => ['phase' => 'done', 'result' => 'healed', 'finished_at' => now()->toIso8601String()]], 'heal');
+        $this->at(5);
+        $this->assertTrue($this->beat()['ok']);
+
+        $step = $this->switch()->advance('test-worker');
+
+        $this->assertSame('done', $step['status'] ?? null, json_encode($step));
+        $this->assertSame('local_active', $this->state());
+        $this->assertArrayNotHasKey(EdgeOfflineSwitchService::AFTER_REPAIR_KEY, $this->file(), 'taken once');
+        $this->assertStringContainsString('Switch Owner', (string) $this->file()['takeover']['requested_by']);
+        $this->assertSame($this->userId, (int) $this->file()['takeover']['requested_by_user_id']);
+    }
+
+    public function test_a_press_kept_during_a_repair_is_dropped_for_a_user_who_may_not_switch_or_when_too_old(): void
+    {
+        $this->assertTrue($this->beat()['ok']);
+        // no permission: dropped, nothing requested
+        EdgeOfflineSwitchService::noteDuringRepair($this->userId, $this->stateFile());
+        $this->switch()->advance('test-worker');
+        $this->assertSame('standby', $this->state());
+        $this->assertNull($this->switch()->pending());
+        $this->assertArrayNotHasKey(EdgeOfflineSwitchService::AFTER_REPAIR_KEY, $this->file());
+
+        // allowed, but pressed more than AFTER_REPAIR_TTL_MINUTES ago (a repair that took hours): nobody waits for it any more
+        $this->allowSwitch();
+        EdgeOfflineSwitchService::noteDuringRepair($this->userId, $this->stateFile());
+        $this->at(EdgeOfflineSwitchService::AFTER_REPAIR_TTL_MINUTES * 60 + 60);
+        $this->assertTrue($this->beat()['ok']);
+        $this->switch()->advance('test-worker');
+        $this->assertSame('standby', $this->state());
+        $this->assertNull($this->switch()->pending());
+        $this->assertArrayNotHasKey(EdgeOfflineSwitchService::AFTER_REPAIR_KEY, $this->file());
+    }
 }

@@ -251,4 +251,42 @@ class EdgeLocalAuthorityControlHttpMySqlTest extends MySqlTenantTestCase
         $this->assertStringContainsString('already OFFLINE', session('authority_control')['message']);
         $this->assertSame('local_active', $this->authorityState());
     }
+
+    /**
+     * 0.9.3 — Switch to Offline pressed WHILE the Branch Server repairs itself. Before, the press got the 503 repair notice and was
+     * lost (the Sandbox drill needed 14 presses). Now it is KEPT in the state file (no database needed) and the page says so.
+     */
+    public function test_a_press_while_a_repair_runs_is_kept_and_the_notice_says_so(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'e093-press-' . bin2hex(random_bytes(4));
+        config(['edge.state.dir' => $dir]);
+        $file = new \App\Services\Edge\EdgeAuthorityStateFile($dir);
+        try {
+            $file->update(fn (array $s) => array_replace($s, ['heal' => ['phase' => 'schema', 'started_at' => now()->toIso8601String()]]), 'test');
+            $user = $this->user(true);
+            $session = ['edge_login_epoch' => 1, 'edge_credential_version' => 1, auth('tenant')->getName() => $user->id];
+
+            // a page call / a press without the confirmation keeps nothing
+            $this->actingAs($user, 'tenant')->withSession($session)->postJson('/edge/local/pos/authority/switch-offline', [])->assertStatus(503);
+            $this->assertArrayNotHasKey(EdgeOfflineSwitchService::AFTER_REPAIR_KEY, $file->read());
+
+            $r = $this->actingAs($user, 'tenant')->withSession($session)->postJson('/edge/local/pos/authority/switch-offline', ['confirm' => 'yes']);
+            $r->assertStatus(503)->assertJson(['repairing' => true, 'switch_pending' => true]);
+            $this->assertStringContainsString('Your Switch to Offline is kept', (string) $r->json('message'));
+            $note = $file->read()[EdgeOfflineSwitchService::AFTER_REPAIR_KEY] ?? null;
+            $this->assertSame($user->id, (int) ($note['user_id'] ?? 0), 'the person who pressed, from the session — never from the form');
+            $this->assertSame('standby', $this->authorityState(), 'nothing switches while the repair runs');
+
+            // the HTML notice for a person says it too
+            $html = $this->actingAs($user, 'tenant')->withSession($session)->get('/edge/local/pos/health');
+            $html->assertStatus(503);
+            $this->assertStringContainsString('Your Switch to Offline is kept', $html->getContent());
+        } finally {
+            @unlink($dir . DIRECTORY_SEPARATOR . 'authority.json');
+            foreach (glob($dir . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
+                @unlink($f);
+            }
+            @rmdir($dir);
+        }
+    }
 }
