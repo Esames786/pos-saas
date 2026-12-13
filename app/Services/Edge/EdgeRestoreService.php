@@ -52,6 +52,15 @@ class EdgeRestoreService
     /** Tables merge() treats as the appliance's OWN data (row-level merge, each kind independently). */
     public const OWN_TABLES = ['edge_local_meta', 'edge_local_user_credentials', 'customers', 'customer_addresses', 'edge_sync_outbox'];
 
+    /** EDGE 0.9.3 — the Cloud-issued stock position a STANDBY appliance takes back from its own copy (mergeStandbyStockPosition). */
+    public const STOCK_POSITION_TABLES = ['edge_operational_stock_baselines', 'edge_operational_stock_balances', 'edge_operational_stock_movements'];
+
+    /** The standby outcome of the operational phase; every standby outcome starts with it (nothing else is merged in standby). */
+    public const STANDBY_SKIPPED = 'skipped: standby (the Cloud is the writer; operational state is re-pulled)';
+
+    /** mergeStandbyStockPosition(): the source held no accepted stock position for this binding. */
+    public const STANDBY_NO_STOCK_IN_SOURCE = '; no stock position for this binding in the source';
+
     /** Authority states in which the appliance is the branch's writer. */
     public const HOLDING_AUTHORITY = ['local_active', 'handing_back'];
 
@@ -233,7 +242,7 @@ class EdgeRestoreService
 
         // 6. operational census — only while this appliance is the branch's writer.
         $holding = in_array((string) ($authority['state'] ?? ''), self::HOLDING_AUTHORITY, true);
-        $operational = $holding ? $this->mergeOperational($tables, $counts) : 'skipped: standby (the Cloud is the writer; operational state is re-pulled)';
+        $operational = $holding ? $this->mergeOperational($tables, $counts) : $this->mergeStandbyStockPosition($tables, $counts);
 
         return ['counts' => $counts, 'conflicts' => $conflicts, 'failed' => $failed, 'authority' => $authority, 'operational' => $operational];
     }
@@ -473,6 +482,52 @@ class EdgeRestoreService
         app()->forgetInstance(EdgeBranchContext::class);
 
         return ['meta' => $metaResult, 'restored_from' => $from, 'state' => $state];
+    }
+
+    /**
+     * EDGE 0.9.3 (owner rule: offline always works) — in STANDBY the Cloud is the writer and operational state is re-pulled,
+     * EXCEPT the stock position: only the Cloud can issue one, so after a rebuild with no internet Switch to Offline waited
+     * for the internet ("no stock position yet" — Sandbox R4, 12 Dec). This binding's last ACCEPTED position (with its
+     * balances and movements) comes back from the source copy: insert-if-absent, only when the rebuilt database holds no
+     * accepted position at all (never a second accepted row), never one of another binding. The standby stock refresh
+     * replaces it as soon as the Cloud answers (its watermark differs). Every outcome but a failure keeps the STANDBY_SKIPPED
+     * prefix: nothing else is merged in standby.
+     */
+    public function mergeStandbyStockPosition(array $tables, array &$counts): string
+    {
+        if (! $this->has('edge_operational_stock_baselines') || ! $this->has('edge_local_meta')) {
+            return self::STANDBY_SKIPPED;
+        }
+        $conn = DB::connection(self::CONN);
+        $meta = $conn->table('edge_local_meta')->where('singleton_guard', 1)->first(['branch_id', 'device_uuid', 'activation_epoch']);
+        if ($meta === null || (string) ($meta->device_uuid ?? '') === '') {
+            return self::STANDBY_SKIPPED . '; no binding yet';
+        }
+        if ($conn->table('edge_operational_stock_baselines')->where('status', 'accepted')->exists()) {
+            return self::STANDBY_SKIPPED . '; the stock position is already here';
+        }
+        $mine = array_values(array_filter(array_map(fn ($r) => (array) $r, (array) ($tables['edge_operational_stock_baselines'] ?? [])),
+            fn (array $r) => (string) ($r['status'] ?? '') === 'accepted'
+                && (int) ($r['branch_id'] ?? 0) === (int) $meta->branch_id
+                && (string) ($r['device_uuid'] ?? '') === (string) $meta->device_uuid
+                && (int) ($r['activation_epoch'] ?? 0) === (int) $meta->activation_epoch));
+        if ($mine === []) {
+            return self::STANDBY_SKIPPED . self::STANDBY_NO_STOCK_IN_SOURCE;
+        }
+        if (count($mine) > 1 || ! isset($mine[0]['id'])) {
+            return 'stock position not restored: the source holds more than one accepted stock position for this binding (support needed)';
+        }
+        $baselineId = (int) $mine[0]['id'];
+        $subset = ['edge_operational_stock_baselines' => $mine];
+        foreach (['edge_operational_stock_balances', 'edge_operational_stock_movements'] as $table) {
+            $subset[$table] = array_values(array_filter(array_map(fn ($r) => (array) $r, (array) ($tables[$table] ?? [])),
+                fn (array $r) => (int) ($r['baseline_id'] ?? 0) === $baselineId));
+        }
+        $merged = $this->mergeOperational($subset, $counts);
+
+        return $merged === 'merged'
+            ? self::STANDBY_SKIPPED . '; the last stock position was restored from the copy (baseline ' . (string) ($mine[0]['baseline_uuid'] ?? '?') . ')'
+            : 'stock position not restored: ' . $merged;
     }
 
     /** The operational census (non-own tables), insert-if-absent in ONE transaction; returns a one-line outcome. */

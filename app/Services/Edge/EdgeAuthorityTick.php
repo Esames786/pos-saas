@@ -191,6 +191,7 @@ class EdgeAuthorityTick
             if ($outcome === 'idle' || $outcome === 'retry' || $outcome === 'reject') {
                 break; // nothing to send, or a transport problem — do not spin inside one tick
             }
+            // 0.9.3 'deferred': that event stepped aside (the Cloud did not accept it yet) — the next one goes now
             $sent++;
         }
 
@@ -198,10 +199,14 @@ class EdgeAuthorityTick
 
         // Reconcile EVERY tick the Cloud answers: a lost ACK is, by definition, a row still pending/leased locally that
         // the Cloud already applied — recovered exactly once WITHOUT a repost. Divergences are surfaced, never repaired.
-        $uuids = EdgeSyncOutbox::on('tenant')->orderByDesc('id')->limit(200)->pluck('sale_uuid')->all();
+        // 0.9.3: every row not acknowledged yet + the newest acknowledged ones, asked in chunks the Cloud accepts; only those judged.
+        $uuids = $this->recon->uuidsToCheck();
         try {
-            $statuses = $uuids === [] ? [] : $this->reconClient->fetchStatuses($uuids);
-            $findings = $this->recon->reconcile($statuses);
+            $statuses = [];
+            foreach (array_chunk($uuids, EdgeSyncReconciliationService::QUERY_CHUNK) as $chunk) {
+                $statuses += $this->reconClient->fetchStatuses($chunk);
+            }
+            $findings = $this->recon->reconcile($statuses, $uuids);
             $summary = [];
             $divergent = false;
             foreach ($findings as $f) {

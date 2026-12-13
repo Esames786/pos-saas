@@ -29,8 +29,8 @@ final class EdgeSystemTools
     private static ?bool $elevated = null;
 
     /**
-     * Does this process run with a High or System integrity level (an elevated administrator, or SYSTEM)? The attended setup does;
-     * the scheduled self-heal (LOCAL SERVICE) and a UAC-filtered developer token do not. Cached for the process.
+     * Is this process an elevated administrator or SYSTEM? The attended setup is; the scheduled self-heal (LOCAL SERVICE) and a
+     * UAC-filtered developer token are not. Cached for the process.
      */
     public static function isElevated(): bool
     {
@@ -42,7 +42,20 @@ final class EdgeSystemTools
         }
         @exec(self::quoted('whoami.exe') . ' /groups /fo csv /nh 2>NUL', $out, $code);
 
-        // S-1-16-12288 High Mandatory Level, S-1-16-16384 System Mandatory Level
-        return self::$elevated = $code === 0 && preg_match('/"S-1-16-(12288|16384)"/', implode("\n", $out)) === 1;
+        return self::$elevated = $code === 0 && self::elevatedFromWhoamiGroups(implode("\n", $out));
+    }
+
+    /**
+     * Decide from `whoami /groups /fo csv /nh` output. Both must hold:
+     *  - integrity High (S-1-16-12288) or System (S-1-16-16384), and
+     *  - membership of BUILTIN\Administrators (S-1-5-32-544).
+     * LOCAL SERVICE runs at System integrity but is NOT in Administrators: integrity alone sent the 2-minute self-heal down the
+     * direct sc.exe / rename path, which Windows refuses, instead of asking the SYSTEM helper. SIDs are never translated, so this
+     * holds on every Windows language. A UAC-filtered administrator lists S-1-5-32-544 (deny only) but runs at Medium integrity.
+     */
+    public static function elevatedFromWhoamiGroups(string $csv): bool
+    {
+        return preg_match('/"S-1-16-(12288|16384)"/', $csv) === 1
+            && preg_match('/"S-1-5-32-544"/', $csv) === 1;
     }
 }

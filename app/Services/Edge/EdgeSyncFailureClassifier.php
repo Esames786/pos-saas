@@ -31,6 +31,7 @@ class EdgeSyncFailureClassifier
     /** Codes -> class. Matched case-insensitively as whole tokens inside last_error. */
     private const CODE_MAP = [
         'INSUFFICIENT_STOCK' => self::CLASS_INSUFFICIENT_STOCK,
+        'STOCK_POST_FAILED' => self::CLASS_TRANSIENT,   // a database refusal while posting stock (not a shortage): retried by itself
         'ENVELOPE_CONFLICT' => self::CLASS_CONFLICT,
         'WRONG_TENANT' => self::CLASS_IDENTITY_SECURITY,
         'WRONG_BRANCH' => self::CLASS_IDENTITY_SECURITY,

@@ -340,7 +340,9 @@ class EdgePurchaseReturnSyncHttpMySqlTest extends MySqlTenantTestCase
         $this->bridgeFailures = [];
         $t = $this->tick();
         $this->assertSame('failed_permanent', $this->outboxState($a['event_uuid']), json_encode($t['work']));
-        $this->assertSame('pending', $this->outboxState($b['event_uuid']), 'finance-incomplete → not APPLIED, retryable');
+        // 0.9.3: retryable = it steps aside (a backoff lease) so it never holds up the events behind it; retried by itself.
+        $this->assertSame('leased', $this->outboxState($b['event_uuid']), 'finance-incomplete → not APPLIED, retryable');
+        $this->assertStringStartsWith('backoff:', $this->asEdge(fn () => (string) DB::connection('tenant')->table('edge_sync_outbox')->where('sale_uuid', $b['event_uuid'])->value('lease_owner')));
         $truth = $this->cloudTruth();
         $this->assertSame(0, $truth['returns_posted'], 'nothing was saved for either event');
         $this->assertSame(5.0, $truth['on_hand']);
@@ -355,6 +357,7 @@ class EdgePurchaseReturnSyncHttpMySqlTest extends MySqlTenantTestCase
         $this->assertSame('failed', $this->asEdge(fn () => app(EdgePurchaseReturnCacheService::class)->event($a['event_uuid']))['sync']['state']);
 
         config(['edge.testing.fail_after_official_purchase_return' => false]);
+        Carbon::setTestNow(now()->addSeconds(\App\Services\Edge\EdgeSyncSender::rowRetryDelaySeconds(1) + 1));
         $t2 = $this->tick();
         $this->assertSame('acknowledged', $this->outboxState($b['event_uuid']), json_encode($t2['work']));
         $truth = $this->cloudTruth();

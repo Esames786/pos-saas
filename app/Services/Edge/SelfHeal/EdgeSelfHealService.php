@@ -264,6 +264,13 @@ class EdgeSelfHealService
             if ($state === EdgeMySqlControl::MISSING) {
                 return ['needed' => false, 'kind' => null, 'detail' => 'the MySQL service ' . ($this->ctx->instance?->serviceName ?? '') . ' is not installed (attended setup needed)', 'findings' => [], 'request' => $request, 'log_cursor' => null, 'probe' => $probe];
             }
+            // 0.9.3: "cannot tell" is never "down". When the MySQL control does not answer (the helper is not there, sc.exe is
+            // refused, or another program holds the port) it cannot stop MySQL or move its folder either: a rebuild would stop
+            // half-way and leave the box with no database (Sandbox R2, 11 Dec). Nothing is moved; the next run looks again and
+            // the heartbeat keeps reporting sick, so the Cloud keeps selling.
+            if ($state === EdgeMySqlControl::UNKNOWN) {
+                return ['needed' => false, 'kind' => null, 'detail' => 'the Edge database does not answer and the MySQL control cannot tell whether MySQL runs (' . ($probe['error_kind'] ?? 'unknown') . ') - nothing moved or rebuilt; looked at again on the next run', 'findings' => [], 'request' => $request, 'log_cursor' => null, 'probe' => $probe];
+            }
             if ($this->ctx->mysql->mode() !== 'none' && $state === EdgeMySqlControl::STOPPED) {
                 $this->ctx->mysql->start(90);
                 $probe = $this->ctx->db->probe(3);

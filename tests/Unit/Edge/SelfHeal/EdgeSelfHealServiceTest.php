@@ -212,6 +212,24 @@ class EdgeSelfHealServiceTest extends TestCase
         $this->assertSame(['bingoo_edge_unit'], array_map('basename', glob($this->root . '/mysql-data/*') ?: []));
     }
 
+    /** 0.9.3 (Sandbox R2, 11 Dec): a MySQL control that cannot tell the state is never read as "down" — nothing is rebuilt. */
+    public function test_an_unknown_mysql_state_is_never_a_reason_to_rebuild(): void
+    {
+        $this->db->reachable = false;
+        $this->db->errorKind = 'refused';
+        $this->mysql->state = EdgeMySqlControl::UNKNOWN;
+        $this->own->journal = 0;
+        foreach ([0, 130, 600] as $at) {
+            $r = $this->heal(atSeconds: $at);
+            $this->assertSame(['skipped', 0], [$r['result'], $r['exit_code']], json_encode($r));
+            $this->assertStringContainsString('cannot tell whether MySQL runs', $r['detail']);
+        }
+        $this->assertSame([], $this->mysql->calls, 'no stop / start it cannot control');
+        $this->assertSame([], $this->writerCalls);
+        $this->assertSame([], $this->brokenFolders(), 'nothing moved aside');
+        $this->assertSame(['bingoo_edge_unit'], array_map('basename', glob($this->root . '/mysql-data/*') ?: []));
+    }
+
     public function test_the_seed_of_the_k3_state_file_comes_from_edge_local_meta_once(): void
     {
         $this->db->pdo->exec('CREATE TABLE edge_local_meta (singleton_guard INTEGER, runtime_state TEXT, tenant_code TEXT, branch_id INTEGER, device_uuid TEXT, activation_epoch INTEGER,

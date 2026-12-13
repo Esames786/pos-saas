@@ -8,6 +8,7 @@ use App\Services\Edge\EdgeBranchContext;
 use App\Services\Edge\EdgeReturnableCacheClient;
 use App\Services\Edge\EdgeReturnableSaleCacheService;
 use App\Services\Edge\EdgeReturnableSaleProjectionService;
+use App\Services\Edge\EdgeReturnableSkipList;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -492,5 +493,71 @@ class EdgeReturnableDeltaHttpMySqlTest extends MySqlTenantTestCase
         $this->assertSame(['delta', 1, 1], [$stats['mode'], $stats['sales'], $stats['inserted']], json_encode($stats));
         $this->assertNotNull($this->shadowIdFor($s2), 'the bill entered once the appliance holds what it names');
         $this->assertSame($before, $this->rowsOf($this->mirroredRows(), $this->shadowIdFor($this->s1)), 'the bill already mirrored was not rewritten');
+    }
+
+    /**
+     * EDGE 0.9.3 — the appliance side of the same lesson: whatever the Cloud sends, ONE sale the appliance cannot store is rolled
+     * back alone (its own savepoint), listed, and retried by a full package an hour later; the other sales, the watermark and
+     * the cursor are stored. Before: one bad bill failed the whole package every 20 s and the copy never saved.
+     */
+    public function test_one_sale_the_appliance_cannot_store_is_skipped_alone_and_a_later_full_package_retries_it(): void
+    {
+        Carbon::setTestNow(Carbon::now()->startOfSecond());
+        $stateDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'e093-skip-' . bin2hex(random_bytes(4));
+        config(['edge.state.dir' => $stateDir]);
+        try {
+            $s2 = $this->insertCloudSale('SO-D2');
+            $s3 = $this->insertCloudSale('SO-D3');
+            $full = $this->postRefresh(['since' => null]);
+            $this->assertCount(3, $full['sales']);
+            // the bad bill: a line names a product this appliance does not hold (foreign key)
+            foreach ($full['sales'] as $i => $sale) {
+                if ((int) $sale['cloud_sales_order_id'] === $s2) {
+                    $full['sales'][$i]['lines'][0]['product_id'] = 987654321;
+                }
+            }
+
+            $stats = $this->asEdge(function () use ($full) {
+                app()->forgetInstance(EdgeBranchContext::class);
+
+                return app(EdgeReturnableSaleCacheService::class)->apply($full);
+            });
+            $this->assertSame(['full', 2, 2, 1], [$stats['mode'], $stats['sales'], $stats['inserted'], $stats['skipped_bad']], json_encode($stats));
+            $this->assertNotNull($this->shadowIdFor($this->s1));
+            $this->assertNotNull($this->shadowIdFor($s3));
+            $this->assertNull($this->shadowIdFor($s2), 'the bad sale left nothing behind (its savepoint rolled back)');
+            $this->assertSame(0, (int) $this->asEdge(fn () => DB::connection('tenant')->table('sales_orders')->where('sale_no', 'SO-D2')->count()));
+            $this->assertNotNull($this->storedCursor(), 'the package was stored: watermark and cursor');
+
+            $list = $this->asEdge(fn () => app(EdgeReturnableSkipList::class)->read());
+            $this->assertSame([$s2], array_keys($list['ids']));
+            $this->assertStringContainsStringIgnoringCase('foreign key', $list['ids'][$s2]['error']);
+            $this->assertStringNotContainsString('insert into', $list['ids'][$s2]['error'], 'never the SQL with its values');
+            $fresh = $this->asEdge(fn () => app(EdgeReturnableSaleCacheService::class)->freshness());
+            $this->assertSame(1, $fresh['skipped']);
+            $this->assertStringContainsString('1 Online bill could not be stored', (string) $fresh['note']);
+
+            // within the hour the client keeps the cursor (small deltas); an hour later it asks for one full package
+            $cursor = fn () => $this->asEdge(function () {
+                app()->forgetInstance(EdgeBranchContext::class);
+
+                return app(EdgeReturnableCacheClient::class)->cursor();
+            });
+            $this->assertNotNull($cursor());
+            $this->advance(61 * 60);
+            $this->assertNull($cursor(), 'the retry is due: a full package');
+
+            // the real pull (the Cloud's honest package) stores it and clears the list
+            $stats = $this->pull();
+            $this->assertSame(['full', 0, 1], [$stats['mode'], $stats['skipped_bad'], $stats['inserted']], json_encode($stats));
+            $this->assertNotNull($this->shadowIdFor($s2));
+            $this->assertSame([], $this->asEdge(fn () => app(EdgeReturnableSkipList::class)->read())['ids']);
+            $this->assertFileDoesNotExist($stateDir . DIRECTORY_SEPARATOR . EdgeReturnableSkipList::FILE);
+            $this->assertNull($this->asEdge(fn () => app(EdgeReturnableSaleCacheService::class)->freshness())['note']);
+            $this->assertNotNull($cursor(), 'back to small deltas');
+        } finally {
+            @unlink($stateDir . DIRECTORY_SEPARATOR . EdgeReturnableSkipList::FILE);
+            @rmdir($stateDir);
+        }
     }
 }

@@ -211,8 +211,8 @@ class EdgeInboundSaleIngestionService
 
                     // Official finance — same authorities the Cloud POS uses, INSIDE this transaction so a
                     // GL failure rolls the whole ingestion back (registry never claims success).
-                    $this->journal->postPaidSale($sale, (int) $sale->created_by_user_id);
-                    $this->journal->postSalesCashBankMovement($sale, (int) $sale->created_by_user_id);
+                    $this->journal->postPaidSale($sale, ((int) $sale->created_by_user_id) ?: null);
+                    $this->journal->postSalesCashBankMovement($sale, ((int) $sale->created_by_user_id) ?: null);
 
                     // FINANCE ATOMICITY (1C closure): the shared finance authorities report-and-swallow their
                     // internal errors, so APPLIED must be gated on the required GL + cash-bank evidence actually
@@ -733,7 +733,12 @@ class EdgeInboundSaleIngestionService
             $reconcile[] = ['action' => 'merged_after_online_change'];   // R1
         }
         $customerId = $this->resolveCustomerId($envelope, $device);
+        // An online order with no creator (a WEBSITE order) is recorded under the person who took the money offline, so its stock,
+        // GL and cash rows name a real user (was user 0: the stock row was refused and the bill retried forever). A creator is kept.
+        $offlineUserId = (int) ($envelope['user_id'] ?? 0);
+        $creatorId = (int) ($order->created_by_user_id ?? 0) ?: ($offlineUserId > 0 && \App\Models\Tenant\User::on('tenant')->whereKey($offlineUserId)->exists() ? $offlineUserId : null);
         $order->fill([
+            'created_by_user_id' => $creatorId,
             'terminal_id' => (int) ($envelope['terminal_id'] ?? 0) ?: $order->terminal_id,
             'customer_id' => $customerId ?? $order->customer_id,
             'customer_name' => $customerId !== null ? ($envelope['customer']['name'] ?? null) : ($order->customer_name ?? ($envelope['customer']['name'] ?? null)),
@@ -999,9 +1004,12 @@ class EdgeInboundSaleIngestionService
                     referenceId: (int) $sale->id,
                     referenceNo: $sale->sale_no,
                     notes: 'Edge sync stock out',
-                    userId: (int) $sale->created_by_user_id,
+                    userId: ((int) $sale->created_by_user_id) ?: null,   // never user 0 (no such user: the FK refuses the stock row)
                     allowNegative: (bool) $branch->allow_negative_stock,
                 );
+            } catch (\Illuminate\Database\QueryException $e) {
+                // A database refusal is NOT a stock shortage: say so (still retryable, the whole ingestion rolled back).
+                throw new IngestionRefusal('STOCK_POST_FAILED', "stock posting failed for line product {$line['product_id']}: " . $e->getMessage());
             } catch (Throwable $e) {
                 // Respect the branch's CURRENT Cloud negative-stock policy: if official stock cannot fulfil
                 // and negatives are disallowed, the whole ingestion aborts (no partial) — a deterministic

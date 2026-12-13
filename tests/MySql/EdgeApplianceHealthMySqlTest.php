@@ -200,6 +200,58 @@ class EdgeApplianceHealthMySqlTest extends MySqlTenantTestCase
         }
     }
 
+    /** 0.9.3: an Online bill the returns copy could not store is named on the status page (it cannot be returned offline). */
+    public function test_a_skipped_online_bill_is_named_on_the_report_and_the_page(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'e093-health-' . bin2hex(random_bytes(4));
+        config(['edge.state.dir' => $dir]);
+        try {
+            $this->assertNull($this->report()['freshness']['returnable']['note'] ?? null, 'nothing skipped, no note');
+            app(\App\Services\Edge\EdgeReturnableSkipList::class)->record('full', [4711 => 'SQLSTATE 23000: a foreign key constraint fails'], []);
+            $note = $this->report()['freshness']['returnable']['note'] ?? null;
+            $this->assertSame('1 Online bill could not be stored (cannot be returned offline); retried automatically', $note);
+
+            $user = \App\Models\Tenant\User::on('tenant')->find($this->userId);
+            $html = $this->actingAs($user, 'tenant')->withSession(['edge_login_epoch' => 1, 'edge_credential_version' => 1])->get('/edge/local/pos/health');
+            if ($html->getStatusCode() === 200) {
+                $this->assertStringContainsString($note, $html->getContent());
+            } else {
+                $this->assertContains($html->getStatusCode(), [302, 401], 'the page is guarded, never a 500');
+            }
+        } finally {
+            @unlink($dir . DIRECTORY_SEPARATOR . \App\Services\Edge\EdgeReturnableSkipList::FILE);
+            @rmdir($dir);
+        }
+    }
+
+    public function test_an_event_the_cloud_has_not_accepted_yet_is_shown_waiting_with_its_reason_and_never_blocks_the_rest(): void
+    {
+        $now = now();
+        $outbox = DB::connection('tenant')->table('edge_sync_outbox');
+        $row = fn (string $state, string $hash, array $x = []) => $outbox->insert($x + ['sale_uuid' => (string) Str::ulid(), 'envelope_schema_version' => 'edge-sale-envelope-v1', 'config_revision' => 1, 'activation_epoch' => 1, 'envelope' => '{}', 'content_hash' => str_repeat($hash, 64), 'state' => $state, 'created_at' => $now, 'updated_at' => $now]);
+        $row('leased', 'a', ['lease_owner' => 'backoff:01TEST', 'lease_expires_at' => $now->copy()->addMinutes(4), 'attempts' => 1, 'last_error' => 'exception:INSUFFICIENT_STOCK (retry in 60s)']);
+        $row('pending', 'b');
+
+        $r = $this->report();
+        $this->assertSame(1, $r['sync']['outbox_waiting_retry']);
+        $this->assertStringContainsString('INSUFFICIENT_STOCK', $r['sync']['waiting_retry'][0]['error']);
+        $this->assertNotNull($r['sync']['waiting_retry'][0]['retry_at']);
+        $this->assertStringNotContainsString('not accepted by the Cloud yet', implode(' | ', $r['problems']), 'one try is not a problem yet');
+
+        $outbox->where('lease_owner', 'backoff:01TEST')->update(['attempts' => 3]);
+        $r = $this->report();
+        $this->assertStringContainsString('1 event(s) not accepted by the Cloud yet', implode(' | ', $r['problems']));
+
+        $user = \App\Models\Tenant\User::on('tenant')->find($this->userId);
+        $html = $this->actingAs($user, 'tenant')->withSession(['edge_login_epoch' => 1, 'edge_credential_version' => 1])->get('/edge/local/pos/health');
+        if ($html->getStatusCode() === 200) {
+            $this->assertStringContainsString('Waiting to retry', $html->getContent());
+            $this->assertStringContainsString('INSUFFICIENT_STOCK', $html->getContent());
+        } else {
+            $this->assertContains($html->getStatusCode(), [302, 401], 'the page is guarded, never a 500');
+        }
+    }
+
     public function test_the_appliance_env_file_editor_persists_keys_atomically_and_preserves_the_rest(): void
     {
         $path = sys_get_temp_dir() . '/edge-env-' . uniqid() . '/appliance.env';

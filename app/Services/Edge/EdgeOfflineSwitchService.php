@@ -2,7 +2,11 @@
 
 namespace App\Services\Edge;
 
+use App\Models\Edge\EdgeLocalMeta;
+use App\Models\Edge\EdgeLocalUserCredential;
+use App\Models\Tenant\User;
 use App\Services\Edge\Continuity\LiveStateMirror;
+use App\Support\EdgeUserAuthz;
 use App\Support\EdgeRuntime;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -80,6 +84,19 @@ class EdgeOfflineSwitchService
     /** Commit attempts while the Cloud already holds the branch for us; then the branch is handed back (never both sides fenced). */
     public const MAX_FINISH_ATTEMPTS = 3;
 
+    /**
+     * 0.9.3 — Switch to Offline pressed WHILE a repair runs. The press cannot reach the database, so EnsureEdgeAuthenticated keeps
+     * it in the state file under this key ({user_id, at}); the worker turns it into a normal request once the database answers,
+     * for the same person and through the same permission check as the button. A note older than AFTER_REPAIR_TTL_MINUTES is
+     * dropped (nobody waits for it any more).
+     */
+    public const AFTER_REPAIR_KEY = 'switch_after_repair';
+
+    public const AFTER_REPAIR_TTL_MINUTES = 45;
+
+    /** 0.9.3: the warning when the switch carries the last stock position across a menu change (Cloud unreachable). */
+    public const WARNING_STOCK_CARRIED = 'Stock: the last stock position from before the latest menu change is used (the Cloud could not send the new one). It is corrected by itself when the Internet is back.';
+
     public function __construct(
         private readonly EdgeAuthorityService $authority,
         private readonly EdgeBranchContext $context,
@@ -90,6 +107,28 @@ class EdgeOfflineSwitchService
     private function file(): EdgeAuthorityStateFile
     {
         return $this->authority->stateFile();
+    }
+
+    /** EnsureEdgeAuthenticated, while a repair runs: remember one Switch to Offline press (file only — the database is down). Never throws. */
+    public static function noteDuringRepair(int $userId, ?EdgeAuthorityStateFile $file = null): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+        try {
+            ($file ?? new EdgeAuthorityStateFile())->update(function (array $s) use ($userId) {
+                $s[self::AFTER_REPAIR_KEY] = ['user_id' => $userId, 'at' => now()->toIso8601String()];
+
+                return $s;
+            }, EdgeAuthorityStateFile::WRITER_SWITCH);
+            Log::info('[edge-offline-switch] Switch to Offline pressed during a repair: kept, it runs after the repair', ['user_id' => $userId]);
+
+            return true;
+        } catch (Throwable $e) {
+            Log::warning('[edge-offline-switch] could not keep a press made during a repair', ['error' => mb_substr($e->getMessage(), 0, 200)]);
+
+            return false;
+        }
     }
 
     // ───────────────────────────────────────────── the button ─────────────────────────────────────────────
@@ -284,6 +323,55 @@ class EdgeOfflineSwitchService
         }
     }
 
+    /** @return array{outcome:string, ok?:bool}|null null = no press was kept during a repair */
+    private function takeAfterRepairNote(EdgeLocalMeta $meta, string $metaState, ?array $t): ?array
+    {
+        $note = ($this->file()->read() ?? [])[self::AFTER_REPAIR_KEY] ?? null;
+        if (! is_array($note)) {
+            return null;
+        }
+        $this->file()->update(function (array $s) {
+            unset($s[self::AFTER_REPAIR_KEY]);
+
+            return $s;
+        }, EdgeAuthorityStateFile::WRITER_WORKER);
+
+        $userId = (int) ($note['user_id'] ?? 0);
+        $at = strtotime((string) ($note['at'] ?? '')) ?: 0;
+        $outcome = null;
+        if ($at < now()->subMinutes(self::AFTER_REPAIR_TTL_MINUTES)->getTimestamp()) {
+            $outcome = 'expired';
+        } elseif ($metaState === EdgeAuthorityService::LOCAL_ACTIVE) {
+            $outcome = 'already';
+        } elseif ($t !== null && in_array($t['status'] ?? null, [self::PENDING, self::COMPLETING], true)) {
+            $outcome = 'already_pending';
+        }
+        if ($outcome !== null) {
+            Log::info('[edge-offline-switch] press kept during a repair: ' . $outcome, ['user_id' => $userId]);
+
+            return ['outcome' => $outcome];
+        }
+
+        // the same person, still allowed — the button's own checks (EnsureEdgeAuthenticated freshness + the permission)
+        $user = User::on('tenant')->find($userId);
+        $cred = $user ? EdgeLocalUserCredential::where('user_id', $user->id)->first() : null;
+        $allowed = $user !== null && EdgeUserAuthz::isActive($user) && EdgeUserAuthz::isEdgeLoginEligible($user)
+            && EdgeUserAuthz::mayOperateBranch($user, (int) $meta->branch_id)
+            && $cred !== null && $cred->isActive() && (int) $cred->branch_id === (int) $meta->branch_id
+            && (int) $cred->activation_epoch === (int) $meta->activation_epoch
+            && $user->can(\App\Http\Controllers\Edge\EdgeLocalAuthorityControlController::PERMISSION);
+        if (! $allowed) {
+            Log::warning('[edge-offline-switch] press kept during a repair dropped: that user may not switch this branch now', ['user_id' => $userId]);
+
+            return ['outcome' => 'not_allowed'];
+        }
+        $by = trim((string) $user->name) . ' (' . trim((string) ($user->employee_code ?? '')) . ')';
+        $r = $this->request($by, (int) $user->id);
+        Log::info('[edge-offline-switch] press kept during a repair: ' . $r['outcome'], ['user_id' => $userId]);
+
+        return ['outcome' => $r['outcome'] === 'recorded' ? 'requested' : (string) $r['outcome'], 'ok' => (bool) $r['ok']];
+    }
+
     private function step(string $owner): array
     {
         $meta = $this->context->current();
@@ -318,6 +406,13 @@ class EdgeOfflineSwitchService
 
         // 2. The file's edge_state follows edge_local_meta (authoritative while the DB is healthy) — no commit is running now.
         $this->authority->reconcileStateFile(EdgeAuthorityStateFile::WRITER_WORKER);
+
+        // 2b. 0.9.3: a press kept during a repair becomes a normal request now that the database answers.
+        $afterRepair = $this->takeAfterRepairNote($meta, $metaState, $t);
+        if (($afterRepair['outcome'] ?? null) === 'requested') {
+            $file = $this->file()->readFor($meta) ?? [];
+            $t = is_array($file['takeover'] ?? null) ? $file['takeover'] : null;
+        }
 
         $pending = $t !== null && ($t['source'] ?? 'switch') === 'switch' && ($t['status'] ?? null) === self::PENDING;
         if (! $pending) {
@@ -357,18 +452,33 @@ class EdgeOfflineSwitchService
         $blocking = array_values(array_filter(array_keys(self::ACTIONS), fn ($g) => ($gates[$g] ?? true) === false));
         $lastAck = $this->authority->lastAckAt($meta, $file);
         $online = $this->ackIsRecent($lastAck);
+        // 0.9.3 (owner rule: offline always works): STOCK_AUTHORITY_READY is false ONLY because a menu change moved the revision past
+        // the stock position (its cutover needs the Cloud). Online the worker's own standby work fixes it (preparing, up to
+        // PREPARING_MAX_SECONDS); offline — or when that did not help — the switch goes on with the LAST stock position, carried
+        // forward at the commit and shown as a warning.
+        $carryStock = false;
+        if (in_array('STOCK_AUTHORITY_READY', $blocking, true) && app(EdgeOperationalBaselineService::class)->lapsedByRevision() !== null) {
+            $since = ! empty($t['preparing_since']) ? Carbon::parse((string) $t['preparing_since'])->getTimestamp() : null;
+            if (! $online || ($since !== null && now()->getTimestamp() - $since >= self::PREPARING_MAX_SECONDS)) {
+                $blocking = array_values(array_diff($blocking, ['STOCK_AUTHORITY_READY']));
+                $carryStock = true;
+            }
+        }
         if ($blocking !== []) {
             return $this->waitForGates($id, $t, $blocking, $online);
         }
         $warnings = $this->freshnessWarnings();
+        if ($carryStock) {
+            $warnings[] = self::WARNING_STOCK_CARRIED;
+        }
 
         // Safe moment, form 1: the Cloud already holds the branch for us (an earlier cooperative ack, or a restart mid-switch).
         if ($this->authority->cloudAcknowledgedEdge($meta)) {
-            return $this->finish($id, $t, EdgeAuthorityService::SAFE_COOPERATIVE, $warnings, true);
+            return $this->finish($id, $t, EdgeAuthorityService::SAFE_COOPERATIVE, $warnings, true, $carryStock);
         }
         // Safe moment, form 2: the lease lapsed on this clock (the countdown ended).
         if ($this->authority->cloudLeaseLapsedLocally()) {
-            return $this->finish($id, $t, EdgeAuthorityService::SAFE_LAPSED, $warnings, false);
+            return $this->finish($id, $t, EdgeAuthorityService::SAFE_LAPSED, $warnings, false, $carryStock);
         }
 
         if ($online) {
@@ -380,7 +490,7 @@ class EdgeOfflineSwitchService
                 'since' => $check['since'], 'heal' => EdgeLocalDbHealthProbe::healSummary($file)]);
             $hb = $this->authority->heartbeat($health, EdgeAuthorityStateFile::WRITER_SWITCH, EdgeAuthorityService::LOCAL_ACTIVE);
             if (($hb['ok'] ?? false) && ($hb['holder'] ?? null) === 'edge') {
-                return $this->finish($id, $t, EdgeAuthorityService::SAFE_COOPERATIVE, $warnings, true);
+                return $this->finish($id, $t, EdgeAuthorityService::SAFE_COOPERATIVE, $warnings, true, $carryStock);
             }
             if (! ($hb['ok'] ?? false) && ($hb['failure_code'] ?? null) === 'EDGE_DETACHED') {
                 return $this->failDetached($id, null);
@@ -419,7 +529,7 @@ class EdgeOfflineSwitchService
         return ['acted' => false, 'status' => self::PENDING, 'phase' => self::PHASE_NEEDS_ACTION, 'gates' => $blocking, 'action' => $action];
     }
 
-    private function finish(string $id, array $t, string $safeMoment, array $warnings, bool $pullMirror): array
+    private function finish(string $id, array $t, string $safeMoment, array $warnings, bool $pullMirror, bool $carryStock = false): array
     {
         $attempts = (int) ($t['attempts'] ?? 0) + 1;
         $this->updateRecord(['phase' => self::PHASE_FINISHING, 'attempts' => $attempts, 'action' => null, 'warnings' => $warnings,
@@ -435,7 +545,7 @@ class EdgeOfflineSwitchService
             }
         }
         try {
-            $r = $this->authority->completeSwitch((string) ($t['requested_by'] ?? 'switch'), $safeMoment, ['request_id' => $id, 'warnings' => $warnings, 'live_state' => $mirror]);
+            $r = $this->authority->completeSwitch((string) ($t['requested_by'] ?? 'switch'), $safeMoment, ['request_id' => $id, 'warnings' => $warnings, 'live_state' => $mirror, 'carry_stock_forward' => $carryStock]);
         } catch (RuntimeException $e) {
             return $this->finishFailed($id, $t, $safeMoment, $attempts, $e);
         }

@@ -4,11 +4,15 @@ namespace App\Services\Edge;
 
 use App\Models\Edge\EdgeSyncOutbox;
 use App\Models\Tenant\SalesOrder;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 /**
  * OFFLINE EDGE — F1: the RETURNABLE-SALE WARM CACHE (appliance side).
@@ -76,50 +80,39 @@ class EdgeReturnableSaleCacheService
         $asOf = isset($package['as_of']) ? Carbon::parse($package['as_of']) : now();
         $mode = self::packageMode($package);
         $stats = ['sales' => 0, 'skipped_local' => 0, 'mirrored_returns' => 0, 'mode' => $mode,
-            'inserted' => 0, 'updated' => 0, 'unchanged' => 0, 'pruned' => 0, 'prune_kept' => 0];
+            'inserted' => 0, 'updated' => 0, 'unchanged' => 0, 'pruned' => 0, 'prune_kept' => 0, 'skipped_bad' => 0];
+        $skipped = [];
+        $stored = [];
 
-        DB::connection('tenant')->transaction(function () use ($package, $branchId, $asOf, $mode, &$stats, $meta) {
+        DB::connection('tenant')->transaction(function () use ($package, $branchId, $asOf, $mode, &$stats, &$skipped, &$stored, $meta) {
             $conn = DB::connection('tenant');
             $carried = [];
             foreach (($package['sales'] ?? []) as $sale) {
-                $carried[(int) $sale['cloud_sales_order_id']] = true;
-                $saleUuid = $sale['sale_uuid'] ?? null;
-                // An Edge-originated sale that still exists locally IS the local truth — never shadow it.
-                if ($saleUuid && SalesOrder::on('tenant')->where('sale_uuid', $saleUuid)->where('status', '!=', self::SHADOW_STATUS)->exists()) {
-                    $stats['skipped_local']++;
+                $cloudId = (int) ($sale['cloud_sales_order_id'] ?? 0);
+                $carried[$cloudId] = true;
+                // 0.9.3: every sale in its own savepoint — one sale the appliance cannot store (a row it does not hold, a bad
+                // value) is rolled back alone, listed, and retried by a later full package; the other sales are stored.
+                try {
+                    $outcome = $conn->transaction(fn () => $this->applySale($conn, $sale, $branchId, $asOf));
+                } catch (DeadlockException $e) {
+                    throw $e; // MySQL already rolled the whole package back: fail it, the next tick retries
+                } catch (Throwable $e) {
+                    if ($conn->transactionLevel() !== 1) {
+                        throw $e; // the outer transaction is gone (lost connection): never continue half-way
+                    }
+                    $skipped[$cloudId] = $this->skipReason($e);
+                    $stats['skipped_bad']++;
                     continue;
                 }
-                $map = $conn->table('edge_returnable_sales')->where('cloud_sales_order_id', (int) $sale['cloud_sales_order_id'])->lockForUpdate()->first();
-                $writes = 0;
-                if ($map) {
-                    $localSaleId = (int) $map->local_sales_order_id;
-                    // REFRESH RULE (gap C): the mirrored row FOLLOWS the Cloud — totals AND every presentation fact the Recent
-                    // Orders row reads (table / waiter / channel / rider re-resolved against the bootstrapped rows, customer,
-                    // vehicle, order type, payment status, dates). The Cloud status lives on the mapping (cloud_status): a
-                    // sale cancelled after it was mirrored stops being returnable on this package, with no duplicate row.
-                    // 0.9.1: written only where a value really differs.
-                    $writes += $this->refreshShadowSale($localSaleId, $sale);
-                    $writes += $this->refreshMapping($map, $sale);
-                    $inserted = false;
-                } else {
-                    $localSaleId = $this->insertShadowSale($sale, $branchId);
-                    $conn->table('edge_returnable_sales')->insert([
-                        'cloud_sales_order_id' => (int) $sale['cloud_sales_order_id'], 'local_sales_order_id' => $localSaleId, 'sale_uuid' => $saleUuid,
-                        'sale_no' => (string) $sale['sale_no'], 'cloud_status' => (string) $sale['status'], 'cloud_updated_at' => $this->instant($sale['updated_at'] ?? null),
-                        'refreshed_at' => now(), 'created_at' => now(), 'updated_at' => now(),
-                    ]);
-                    $map = $conn->table('edge_returnable_sales')->where('local_sales_order_id', $localSaleId)->first();
-                    $inserted = true;
+                if ($outcome['result'] === 'skipped_local') {
+                    $stats['skipped_local']++;
+                    $stored[] = $cloudId; // nothing left to retry for it
+                    continue;
                 }
-                [$lineMap, $lineWrites] = $this->upsertShadowLines($map, $localSaleId, $sale['lines'] ?? []);
-                $writes += $lineWrites;
-                $mirrored = $this->mirrorCloudReturns($localSaleId, $lineMap, $sale['returns'] ?? []);
-                $stats['mirrored_returns'] += $mirrored;
-                $writes += $mirrored;
-                $writes += $this->upsertShadowPayments($localSaleId, $sale['payments'] ?? []);
-                $writes += $this->recomputeReturnedQuantities($localSaleId, $lineMap, $asOf);
+                $stored[] = $cloudId;
+                $stats['mirrored_returns'] += $outcome['mirrored'];
                 $stats['sales']++;
-                $stats[$inserted ? 'inserted' : ($writes > 0 ? 'updated' : 'unchanged')]++;
+                $stats[$outcome['result']]++;
             }
 
             // PRUNE what left the population: a delta names it; a full package IS the population.
@@ -146,7 +139,74 @@ class EdgeReturnableSaleCacheService
             $meta->forceFill($fill)->save();
         });
 
+        // only after the commit: the list says what is really missing from the stored copy
+        $this->skipList()->record($mode, $skipped, $stored);
+        if ($skipped !== []) {
+            Log::warning('Returnable cache: sales skipped, the rest stored; a later full package retries them.', [
+                'mode' => $mode, 'skipped' => count($skipped), 'first' => array_slice($skipped, 0, 3, true),
+            ]);
+        }
+
         return $stats;
+    }
+
+    /**
+     * Store ONE Cloud sale (inside its own savepoint). Returns the outcome for the counters.
+     *
+     * @return array{result: 'skipped_local'|'inserted'|'updated'|'unchanged', mirrored: int}
+     */
+    private function applySale($conn, array $sale, int $branchId, Carbon $asOf): array
+    {
+        $saleUuid = $sale['sale_uuid'] ?? null;
+        // An Edge-originated sale that still exists locally IS the local truth — never shadow it.
+        if ($saleUuid && SalesOrder::on('tenant')->where('sale_uuid', $saleUuid)->where('status', '!=', self::SHADOW_STATUS)->exists()) {
+            return ['result' => 'skipped_local', 'mirrored' => 0];
+        }
+        $map = $conn->table('edge_returnable_sales')->where('cloud_sales_order_id', (int) $sale['cloud_sales_order_id'])->lockForUpdate()->first();
+        $writes = 0;
+        if ($map) {
+            $localSaleId = (int) $map->local_sales_order_id;
+            // REFRESH RULE (gap C): the mirrored row FOLLOWS the Cloud — totals AND every presentation fact the Recent
+            // Orders row reads (table / waiter / channel / rider re-resolved against the bootstrapped rows, customer,
+            // vehicle, order type, payment status, dates). The Cloud status lives on the mapping (cloud_status): a
+            // sale cancelled after it was mirrored stops being returnable on this package, with no duplicate row.
+            // 0.9.1: written only where a value really differs.
+            $writes += $this->refreshShadowSale($localSaleId, $sale);
+            $writes += $this->refreshMapping($map, $sale);
+            $inserted = false;
+        } else {
+            $localSaleId = $this->insertShadowSale($sale, $branchId);
+            $conn->table('edge_returnable_sales')->insert([
+                'cloud_sales_order_id' => (int) $sale['cloud_sales_order_id'], 'local_sales_order_id' => $localSaleId, 'sale_uuid' => $saleUuid,
+                'sale_no' => (string) $sale['sale_no'], 'cloud_status' => (string) $sale['status'], 'cloud_updated_at' => $this->instant($sale['updated_at'] ?? null),
+                'refreshed_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $map = $conn->table('edge_returnable_sales')->where('local_sales_order_id', $localSaleId)->first();
+            $inserted = true;
+        }
+        [$lineMap, $lineWrites] = $this->upsertShadowLines($map, $localSaleId, $sale['lines'] ?? []);
+        $writes += $lineWrites;
+        $mirrored = $this->mirrorCloudReturns($localSaleId, $lineMap, $sale['returns'] ?? []);
+        $writes += $mirrored;
+        $writes += $this->upsertShadowPayments($localSaleId, $sale['payments'] ?? []);
+        $writes += $this->recomputeReturnedQuantities($localSaleId, $lineMap, $asOf);
+
+        return ['result' => $inserted ? 'inserted' : ($writes > 0 ? 'updated' : 'unchanged'), 'mirrored' => $mirrored];
+    }
+
+    /** Why a sale was not stored — the database's own reason (never the SQL with its values: customer data stays out). */
+    private function skipReason(Throwable $e): string
+    {
+        $reason = $e instanceof QueryException && is_string($e->errorInfo[2] ?? null) && $e->errorInfo[2] !== ''
+            ? 'SQLSTATE ' . ($e->errorInfo[0] ?? '?') . ': ' . $e->errorInfo[2]
+            : class_basename($e) . ': ' . Str::before($e->getMessage(), ' (Connection:');
+
+        return mb_substr($reason, 0, 300);
+    }
+
+    public function skipList(): EdgeReturnableSkipList
+    {
+        return app(EdgeReturnableSkipList::class);
     }
 
     /** The cursor column arrives with an Edge migration; a schema not yet upgraded keeps working (full pulls). */
@@ -237,7 +297,12 @@ class EdgeReturnableSaleCacheService
             $reasons[] = 'the returnable-sale information does not equal the last advertised Cloud position';
         }
 
-        return ['ok' => $ok, 'reasons' => $reasons, 'watermark' => $cached, 'as_of' => $asOf?->toIso8601String()];
+        $skippedCount = $this->skipList()->count();
+        $note = $skippedCount > 0
+            ? $skippedCount . ' Online ' . ($skippedCount === 1 ? 'bill' : 'bills') . ' could not be stored (cannot be returned offline); retried automatically'
+            : null;
+
+        return ['ok' => $ok, 'reasons' => $reasons, 'watermark' => $cached, 'as_of' => $asOf?->toIso8601String(), 'skipped' => $skippedCount, 'note' => $note];
     }
 
     /** A Cloud id is stored only when the bootstrapped local row exists (FK-safe); otherwise NULL — Online's relation would be null too. */

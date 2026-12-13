@@ -21,6 +21,13 @@ use Throwable;
  * verdicts (hash conflict, wrong binding, revoked device, stale epoch, unsupported feature, invalid
  * payload) move the row to failed_permanent for 1E operator handling — never an infinite hot loop.
  * W6: an unsupported envelope SCHEMA (a Cloud not yet upgraded) is retried with a bounded backoff instead.
+ *
+ * 0.9.3 — ONE EVENT NEVER HOLDS UP THE OTHERS. The queue is oldest-first, and a released row is the oldest again at once:
+ * an event the Cloud kept answering with an EXCEPTION, a non-final refusal, a bad ACK or a 5xx (a Cloud bug on that one
+ * bill) was sent again and again while every later offline bill waited. Such a row now STEPS ASIDE (deferLease) with a
+ * bounded backoff (1 min doubling to 15 min, config edge.sync.row_retry_*) and is listed on the status page; the next
+ * event goes at once ('deferred'). Only "the Cloud cannot be reached at all" (connection / DNS / TLS / timeout, or no
+ * URL) still releases the row and stops the batch — every event would fail the same way.
  */
 class EdgeSyncSender
 {
@@ -48,10 +55,21 @@ class EdgeSyncSender
         return (int) min($max, $base * (2 ** $exp));
     }
 
+    /** 0.9.3: how long one event the Cloud did not accept steps aside: base·2^(attempts−1), capped (edge.sync.row_retry_*). */
+    public static function rowRetryDelaySeconds(int $attempts): int
+    {
+        $base = max(1, (int) config('edge.sync.row_retry_base_seconds', 60));
+        $max = max($base, (int) config('edge.sync.row_retry_max_seconds', 900));
+        $exp = min(max($attempts, 1) - 1, 16);
+
+        return (int) min($max, $base * (2 ** $exp));
+    }
+
     /**
      * Lease and transport the next pending envelope. Returns a machine outcome:
-     *   'idle' (nothing to send) | 'acknowledged' | 'retry' (transient; lease released) |
-     *   'terminal' (failed_permanent) | 'reject' (ACK did not verify; lease released).
+     *   'idle' (nothing to send) | 'acknowledged' | 'retry' (the Cloud cannot be reached, or answered 5xx; stop the batch) |
+     *   'deferred' (THIS event stepped aside; send the next one) | 'terminal' (failed_permanent) |
+     *   'reject' (ACK did not verify; the event stepped aside).
      */
     public function sendNext(string $owner): string
     {
@@ -100,22 +118,23 @@ class EdgeSyncSender
 
             return 'retry';
         } catch (Throwable $e) {
-            $this->outbox->releaseLease($row, 'transport: ' . mb_substr($e->getMessage(), 0, 300));
+            // not "unreachable": something about THIS event (e.g. its stored bytes) — it steps aside, the batch stops
+            $this->stepAside($row, 'transport: ' . mb_substr($e->getMessage(), 0, 300), 'transport_exception');
 
             return 'retry';
         }
 
-        // HTTP 5xx / 429 -> Cloud temporarily unavailable -> transient.
+        // HTTP 5xx / 429 -> transient. The batch stops (the Cloud may be down), but THIS event steps aside: a Cloud error on
+        // one bill must not be the oldest row again on every run while the bills behind it wait.
         if ($response->serverError() || $response->status() === 429) {
-            $this->outbox->releaseLease($row, 'HTTP ' . $response->status());
-            $this->audit('http_transient', $row, ['status' => $response->status()]);
+            $this->stepAside($row, 'HTTP ' . $response->status(), 'http_transient', ['status' => $response->status()]);
 
             return 'retry';
         }
 
         $ack = $response->json();
         if (! is_array($ack) || ! isset($ack['status'])) {
-            $this->outbox->releaseLease($row, 'malformed ACK body (HTTP ' . $response->status() . ')');
+            $this->stepAside($row, 'malformed ACK body (HTTP ' . $response->status() . ')', 'malformed_ack');
 
             return 'reject';
         }
@@ -127,8 +146,7 @@ class EdgeSyncSender
             && hash_equals((string) $row->content_hash, (string) ($ack['incoming_content_hash'] ?? ''));
         if (($ack['sale_uuid'] ?? null) !== $row->sale_uuid
             || (! hash_equals((string) $row->content_hash, (string) ($ack['content_hash'] ?? '')) && ! $conflictNamesThisEnvelope)) {
-            $this->outbox->releaseLease($row, 'ACK identity mismatch (sale_uuid/content_hash)');
-            $this->audit('ack_identity_mismatch', $row, ['ack_status' => $ack['status'] ?? null]);
+            $this->stepAside($row, 'ACK identity mismatch (sale_uuid/content_hash)', 'ack_identity_mismatch', ['ack_status' => $ack['status'] ?? null]);
 
             return 'reject';
         }
@@ -178,12 +196,28 @@ class EdgeSyncSender
             return 'terminal';
         }
 
-        // EXCEPTION (e.g. INSUFFICIENT_STOCK) or an unrecognised non-success — retryable but recorded, never a
-        // hot loop: 1E owns supervisor resolution / baseline cutover. Released for bounded-backoff retry.
-        $this->outbox->releaseLease($row, $status . ':' . $code);
-        $this->audit('retryable_exception', $row, ['status' => $status, 'failure_code' => $code]);
+        // EXCEPTION (e.g. INSUFFICIENT_STOCK), a non-final refusal (e.g. ORIGINAL_SALE_NOT_INGESTED, FINANCE_*) or an
+        // unrecognised non-success — retryable but recorded, never a hot loop: 1E owns supervisor resolution / baseline
+        // cutover. 0.9.3: it STEPS ASIDE with a bounded backoff and the next event is sent at once.
+        $this->stepAside($row, $status . ':' . $code, 'retryable_exception', ['status' => $status, 'failure_code' => $code]);
 
-        return 'retry';
+        return 'deferred';
+    }
+
+    /**
+     * 0.9.3: THIS event waits (rowRetryDelaySeconds) while the others go — a lease with a `backoff:` owner, skipped by lease()
+     * until it expires, then eligible again with the SAME immutable bytes. A lease already lost to another worker is left
+     * to that worker (never released from here).
+     */
+    private function stepAside(EdgeSyncOutbox $row, string $why, string $event, array $extra = []): void
+    {
+        $delay = self::rowRetryDelaySeconds((int) $row->attempts);
+        try {
+            $this->outbox->deferLease($row, $delay, $why . ' (retry in ' . $delay . 's)');
+        } catch (Throwable $e) {
+            $extra['defer_error'] = mb_substr($e->getMessage(), 0, 120);
+        }
+        $this->audit($event, $row, $extra + ['retry_in_seconds' => $delay]);
     }
 
     /** Safe correlation logging only — never device secrets or full payloads. */

@@ -58,12 +58,38 @@ class EdgePeriodicTaskTriggerTest extends TestCase
         $this->assertTrue($start->between(now()->subMinutes(1), now()->addMinutes(3)), 'the time trigger starts about a minute from now, not at some later date: ' . $now['start']);
     }
 
-    public function test_a_continuous_task_keeps_one_boot_trigger(): void
+    public function test_a_continuous_task_without_a_keepalive_keeps_one_boot_trigger(): void
     {
         $t = $this->triggers('{"kind":"continuous"}');
 
         $this->assertCount(1, $t);
         $this->assertSame('MSFT_TaskBootTrigger', $t[0]['kind']);
         $this->assertNull($t[0]['interval']);
+    }
+
+    /**
+     * 0.9.3 (Sandbox R3r, 13 Dec 2026): after a REAL power cut + boot the authority and print workers ended at once (exit 0)
+     * and, with only a boot trigger, nothing started them again until the next boot. A continuous task with a keep-alive is
+     * started again every N minutes after a boot AND from now (IgnoreNew makes that a no-op while it runs).
+     */
+    public function test_a_continuous_worker_with_a_keepalive_is_started_again_after_it_ends(): void
+    {
+        $t = $this->triggers('{"kind":"continuous","keepalive_minutes":2}');
+
+        $this->assertCount(2, $t, 'a boot trigger AND a start-now trigger, both repeating');
+        $boot = collect($t)->firstWhere('kind', 'MSFT_TaskBootTrigger');
+        $now = collect($t)->firstWhere('kind', 'MSFT_TaskTimeTrigger');
+        $this->assertNotNull($boot);
+        $this->assertNotNull($now);
+        $this->assertSame('PT2M', $boot['interval'], 'after a power cut + boot');
+        $this->assertSame('PT2M', $now['interval'], 'after an install or update without a restart');
+        $this->assertSame('P3650D', $now['duration']);
+    }
+
+    public function test_the_heartbeat_loop_keepalive_is_one_minute(): void
+    {
+        $t = $this->triggers('{"kind":"continuous","keepalive_minutes":1}');
+
+        $this->assertSame(['PT1M', 'PT1M'], collect($t)->pluck('interval')->all(), 'back well inside the 150 s the Cloud allows');
     }
 }

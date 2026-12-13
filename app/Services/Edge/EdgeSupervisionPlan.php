@@ -53,6 +53,16 @@ class EdgeSupervisionPlan
     public const MYSQL_FAILURE_RESET_SECONDS = 86400;
     public const MYSQL_FAILURE_ACTIONS = 'restart/5000/restart/10000/restart/30000';
 
+    /**
+     * 0.9.3 KEEP-ALIVE (Sandbox R3r, 13 Dec 2026): after a REAL power cut + boot the authority and print workers ended at once
+     * (exit 0, the old worker's heartbeat still looked fresh) and nothing started them until the next boot - the task's
+     * "restart on failure" acts only on a non-zero exit. Every continuous task now repeats its start: a no-op while it runs
+     * (IgnoreNew), back within N minutes when it has ended (by then the old heartbeat is stale, 90 s, so the slot is taken over).
+     * The heartbeat loop every minute: it is what keeps the Cloud from fencing the branch (150 s).
+     */
+    public const KEEPALIVE_MINUTES = 2;
+    public const HEARTBEAT_KEEPALIVE_MINUTES = 1;
+
     private const SERVICE_ACCOUNT = 'NT AUTHORITY\\LOCAL SERVICE';
     private const SYSTEM_ACCOUNT = 'NT AUTHORITY\\SYSTEM';
 
@@ -71,13 +81,13 @@ class EdgeSupervisionPlan
         // P4 — the web runtime: one loopback PHP backend per task; the gateway load-balances across them.
         for ($i = 1; $i <= $this->webWorkers(); $i++) {
             $tasks[] = $this->task(self::WEB_TASK_PREFIX . $i, 'edge:local:serve', $phpPath, $artisan, $appRoot, [
-                'trigger' => 'at_startup', 'kind' => 'continuous', 'singleton' => self::SINGLETON_LISTEN_PORT,
+                'trigger' => 'at_startup', 'kind' => 'continuous', 'keepalive_minutes' => self::KEEPALIVE_MINUTES, 'singleton' => self::SINGLETON_LISTEN_PORT,
                 'extra_arguments' => '--worker=' . $i,
                 'listen' => (string) config('edge.web.bind', '127.0.0.1') . ':' . $this->webPort($i),
             ]);
         }
         $tasks[] = $this->task('BingooEdgePrintWorker', 'edge:local:print-worker', $phpPath, $artisan, $appRoot, [
-            'trigger' => 'at_startup', 'kind' => 'continuous', 'singleton' => self::SINGLETON_HEARTBEAT,
+            'trigger' => 'at_startup', 'kind' => 'continuous', 'keepalive_minutes' => self::KEEPALIVE_MINUTES, 'singleton' => self::SINGLETON_HEARTBEAT,
         ]);
         $tasks[] = $this->task('BingooEdgeSyncSender', 'edge:local:sync-send', $phpPath, $artisan, $appRoot, [
             'trigger' => 'at_startup', 'kind' => 'periodic', 'repeat_minutes' => 2, 'singleton' => self::SINGLETON_OUTBOX_LEASE,
@@ -86,13 +96,13 @@ class EdgeSupervisionPlan
         // standby freshness, outbox drain + reconciliation while local. Continuous, single instance (DB singleton
         // with liveness heartbeat), cooperative stop, secrets from config only.
         $tasks[] = $this->task('BingooEdgeAuthorityWorker', 'edge:local:authority-worker', $phpPath, $artisan, $appRoot, [
-            'trigger' => 'at_startup', 'kind' => 'continuous', 'singleton' => self::SINGLETON_AUTHORITY_WORKER,
+            'trigger' => 'at_startup', 'kind' => 'continuous', 'keepalive_minutes' => self::KEEPALIVE_MINUTES, 'singleton' => self::SINGLETON_AUTHORITY_WORKER,
         ]);
         // 0.9.1 W1 — the HEARTBEAT LOOP on its own clock, from <state dir>/authority.json: keeps telling the Cloud the truth
         // ("healing", "local_active", ...) with the local database down. It never waits for MySQL (startup_db_retry false) and keeps
         // running through a self-heal and an update (Update-EdgeAppliance / EdgeWriterTaskControl exclude it from their stops).
         $tasks[] = $this->task(self::HEARTBEAT_TASK, 'edge:local:heartbeat-loop', $phpPath, $artisan, $appRoot, [
-            'trigger' => 'at_startup', 'kind' => 'continuous', 'singleton' => self::SINGLETON_HEARTBEAT_LOOP, 'startup_db_retry' => false,
+            'trigger' => 'at_startup', 'kind' => 'continuous', 'keepalive_minutes' => self::HEARTBEAT_KEEPALIVE_MINUTES, 'singleton' => self::SINGLETON_HEARTBEAT_LOOP, 'startup_db_retry' => false,
         ]);
         // 0.9.1 W3 — the SELF-HEAL check/repair at boot and every 2 minutes, as the same LOCAL SERVICE account (privilege split):
         // every privileged step (MySQL service, data folder, writer tasks) is a request to the SYSTEM helper, selfHealHelper().
@@ -148,6 +158,7 @@ class EdgeSupervisionPlan
             'logon_type' => 'service_account',
             'trigger' => 'at_startup',
             'kind' => 'continuous',
+            'keepalive_minutes' => self::KEEPALIVE_MINUTES,
             'restart_count' => 999,
             'restart_interval_minutes' => 1,
             'start_when_available' => true,
@@ -200,6 +211,7 @@ class EdgeSupervisionPlan
             'logon_type' => 'service_account',
             'trigger' => 'at_startup',
             'kind' => 'continuous',
+            'keepalive_minutes' => self::KEEPALIVE_MINUTES,
             'restart_count' => 999,
             'restart_interval_minutes' => 1,
             'start_when_available' => true,
@@ -339,6 +351,8 @@ NGINX;
             'trigger' => $policy['trigger'],
             'kind' => $policy['kind'],
             'repeat_minutes' => $policy['repeat_minutes'] ?? null,
+            // 0.9.3: a continuous task is started again every N minutes when it has ENDED (IgnoreNew: no-op while it runs).
+            'keepalive_minutes' => $policy['keepalive_minutes'] ?? null,
             'restart_count' => 999,
             'restart_interval_minutes' => 1,
             'start_when_available' => true,

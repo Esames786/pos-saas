@@ -75,6 +75,17 @@ class EdgeSyncSenderMySqlTest extends MySqlTenantTestCase
         return app(EdgeSyncSender::class);
     }
 
+    /** 0.9.3: the event waits on a backoff lease (skipped by lease() until it expires) — never acknowledged, never parked. */
+    private function assertSteppedAside(EdgeSyncOutbox $row, string $reason): void
+    {
+        $fresh = $row->fresh();
+        $this->assertSame('leased', $fresh->state, 'stepped aside on a backoff lease');
+        $this->assertStringStartsWith('backoff:', (string) $fresh->lease_owner);
+        $this->assertTrue(\Illuminate\Support\Carbon::parse($fresh->lease_expires_at)->greaterThan(now()), 'it waits before its next try');
+        $this->assertNull($fresh->acknowledged_at);
+        $this->assertStringContainsString($reason, (string) $fresh->last_error);
+    }
+
     // ── verified success ─────────────────────────────────────────────────────────
 
     public function test_a_verified_applied_ack_acknowledges_the_outbox_row(): void
@@ -115,12 +126,9 @@ class EdgeSyncSenderMySqlTest extends MySqlTenantTestCase
         $row = $this->seedRow();
         Http::fake([$this->url => Http::response(['error' => 'db down'], 503)]);
 
-        $this->assertSame('retry', $this->sender()->sendNext('worker-1'));
-        $fresh = $row->fresh();
-        $this->assertSame('pending', $fresh->state, 'released for retry');
-        $this->assertNull($fresh->acknowledged_at);
-        $this->assertSame(1, (int) $fresh->attempts);
-        $this->assertStringContainsString('HTTP 503', (string) $fresh->last_error);
+        $this->assertSame('retry', $this->sender()->sendNext('worker-1'), 'the batch stops (the Cloud may be down)');
+        $this->assertSame(1, (int) $row->fresh()->attempts);
+        $this->assertSteppedAside($row, 'HTTP 503');
     }
 
     public function test_a_connection_timeout_is_transient_and_retryable(): void
@@ -165,7 +173,8 @@ class EdgeSyncSenderMySqlTest extends MySqlTenantTestCase
         Http::fake([$this->url => Http::response(['status' => 'conflict', 'failure_code' => 'ENVELOPE_CONFLICT', 'sale_uuid' => $row->sale_uuid,
             'content_hash' => str_repeat('a', 64), 'incoming_content_hash' => str_repeat('b', 64)], 409)]);
         $this->assertSame('reject', $this->sender()->sendNext('worker-1'));
-        $this->assertSame('pending', $row->fresh()->state, 'a verdict about a different envelope never decides this row');
+        $this->assertSteppedAside($row, 'ACK identity mismatch'); // a verdict about a different envelope never decides this row
+        $this->assertNotSame('failed_permanent', $row->fresh()->state);
     }
 
     public function test_a_terminal_refusal_with_the_envelope_identity_is_parked_as_failed_permanent(): void
@@ -188,16 +197,16 @@ class EdgeSyncSenderMySqlTest extends MySqlTenantTestCase
         $row = $this->seedRow();
         Http::fake([$this->url => Http::response(['status' => 'refused', 'failure_code' => 'PRODUCT_UNRESOLVED', 'sale_uuid' => $row->sale_uuid, 'message' => 'no such product'], 422)]);
         $this->assertSame('reject', $this->sender()->sendNext('worker-1'));
-        $this->assertSame('pending', $row->fresh()->state, 'without the content hash the verdict cannot be proven to be about this envelope');
+        $this->assertSteppedAside($row, 'ACK identity mismatch'); // without the content hash the verdict cannot be proven to be about this envelope
+        $this->assertNotSame('failed_permanent', $row->fresh()->state);
     }
 
     public function test_a_refusal_with_a_retryable_code_stays_retryable(): void
     {
         $row = $this->seedRow();
         Http::fake([$this->url => Http::response(['status' => 'refused', 'failure_code' => 'FINANCE_GL_MISSING', 'sale_uuid' => $row->sale_uuid, 'content_hash' => $row->content_hash], 422)]);
-        $this->assertSame('retry', $this->sender()->sendNext('worker-1'));
-        $this->assertSame('pending', $row->fresh()->state);
-        $this->assertStringContainsString('FINANCE_GL_MISSING', (string) $row->fresh()->last_error);
+        $this->assertSame('deferred', $this->sender()->sendNext('worker-1'));
+        $this->assertSteppedAside($row, 'FINANCE_GL_MISSING');
     }
 
     public function test_a_deterministic_exception_is_retryable_but_not_a_hot_loop_or_ack(): void
@@ -205,11 +214,9 @@ class EdgeSyncSenderMySqlTest extends MySqlTenantTestCase
         $row = $this->seedRow();
         Http::fake([$this->url => Http::response($this->ack($row, ['status' => 'exception', 'failure_code' => 'INSUFFICIENT_STOCK']), 422)]);
 
-        $this->assertSame('retry', $this->sender()->sendNext('worker-1'));
-        $fresh = $row->fresh();
-        $this->assertSame('pending', $fresh->state, 'released for a later, 1E-gated retry — never acknowledged, never failed_permanent');
-        $this->assertNull($fresh->acknowledged_at);
-        $this->assertStringContainsString('INSUFFICIENT_STOCK', (string) $fresh->last_error);
+        $this->assertSame('deferred', $this->sender()->sendNext('worker-1'));
+        $this->assertSteppedAside($row, 'INSUFFICIENT_STOCK');
+        $this->assertNotSame('failed_permanent', $row->fresh()->state, 'a later, 1E-gated retry — never failed_permanent');
     }
 
     // ── ACK identity rejection ───────────────────────────────────────────────────
@@ -220,8 +227,7 @@ class EdgeSyncSenderMySqlTest extends MySqlTenantTestCase
         Http::fake([$this->url => Http::response($this->ack($row, ['sale_uuid' => (string) Str::ulid()]), 201)]);
 
         $this->assertSame('reject', $this->sender()->sendNext('worker-1'));
-        $this->assertSame('pending', $row->fresh()->state, 'a mismatched ACK never acknowledges; released');
-        $this->assertNull($row->fresh()->acknowledged_at);
+        $this->assertSteppedAside($row, 'ACK identity mismatch');
     }
 
     public function test_an_ack_with_the_wrong_content_hash_is_rejected(): void
@@ -230,7 +236,54 @@ class EdgeSyncSenderMySqlTest extends MySqlTenantTestCase
         Http::fake([$this->url => Http::response($this->ack($row, ['content_hash' => str_repeat('0', 64)]), 201)]);
 
         $this->assertSame('reject', $this->sender()->sendNext('worker-1'));
-        $this->assertSame('pending', $row->fresh()->state);
+        $this->assertSteppedAside($row, 'ACK identity mismatch');
+    }
+
+    /**
+     * 0.9.3 — ONE BILL NEVER HOLDS UP THE OTHERS. The queue is oldest-first: a bill the Cloud keeps answering with an exception
+     * (or a 5xx) used to be released and picked again at once, every run, while every later offline bill waited behind it.
+     */
+    public function test_a_bill_the_cloud_does_not_accept_steps_aside_and_the_bills_behind_it_are_sent(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow(now()->startOfSecond());
+        try {
+            $stuck = $this->seedRow();
+            $next = $this->seedRow();
+            $last = $this->seedRow();
+            Http::fake(function ($request) use ($stuck) {
+                $env = $request->data()['envelope'];
+                $row = EdgeSyncOutbox::query()->where('sale_uuid', $env['sale_uuid'])->firstOrFail();
+
+                return $row->id === $stuck->id
+                    ? Http::response($this->ack($row, ['status' => 'exception', 'failure_code' => 'INSUFFICIENT_STOCK']), 422)
+                    : Http::response($this->ack($row), 201);
+            });
+
+            // one batch (the 2-minute task / the drain keep calling while the outcome is not idle/retry): the stuck bill steps
+            // aside, the two behind it are acknowledged straight after it, and then the queue is idle — the stuck bill waits
+            $outcomes = [];
+            for ($i = 0; $i < 10; $i++) {
+                $outcomes[] = $o = $this->sender()->sendNext('worker-1');
+                if ($o === 'idle' || $o === 'retry') {
+                    break;
+                }
+            }
+            $this->assertSame(['deferred', 'acknowledged', 'acknowledged', 'idle'], $outcomes);
+            $this->assertSame('acknowledged', $next->fresh()->state);
+            $this->assertSame('acknowledged', $last->fresh()->state);
+            $this->assertSteppedAside($stuck, 'INSUFFICIENT_STOCK');
+            $this->assertSame(1, (int) $stuck->fresh()->attempts, 'tried once in that run, not again and again');
+
+            // not tried again before its backoff ends; then tried again with the same bytes, and the wait grows
+            $this->assertSame('idle', $this->sender()->sendNext('worker-1'));
+            \Illuminate\Support\Carbon::setTestNow(now()->addSeconds(EdgeSyncSender::rowRetryDelaySeconds(1) + 1));
+            $this->assertSame('deferred', $this->sender()->sendNext('worker-1'));
+            $this->assertSame(2, (int) $stuck->fresh()->attempts);
+            $this->assertSame(EdgeSyncSender::rowRetryDelaySeconds(2), (int) now()->diffInSeconds(\Illuminate\Support\Carbon::parse($stuck->fresh()->lease_expires_at), true));
+            $this->assertSame([60, 120, 900, 900], [EdgeSyncSender::rowRetryDelaySeconds(1), EdgeSyncSender::rowRetryDelaySeconds(2), EdgeSyncSender::rowRetryDelaySeconds(5), EdgeSyncSender::rowRetryDelaySeconds(40)]);
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
     }
 
     // ── §18 stale-lease-owner ACK guard ──────────────────────────────────────────

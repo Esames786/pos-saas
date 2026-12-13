@@ -273,7 +273,7 @@
                 @php($f = $report['freshness'][$key] ?? null)
                 <tr>
                     <td>{{ $label }}</td>
-                    <td class="{{ ($f['ok'] ?? false) ? 'ok' : 'warn' }}">{{ $f === null ? '—' : (($f['ok'] ?? false) ? 'current' : 'stale') }}@if(!empty($f['reasons']))<div class="muted">{{ implode('; ', $f['reasons']) }}</div>@endif</td>
+                    <td class="{{ ($f['ok'] ?? false) ? 'ok' : 'warn' }}">{{ $f === null ? '—' : (($f['ok'] ?? false) ? 'current' : 'stale') }}@if(!empty($f['reasons']))<div class="muted">{{ implode('; ', $f['reasons']) }}</div>@endif @if(!empty($f['note']))<div class="warn">{{ $f['note'] }}</div>@endif</td>
                     <td class="muted">{{ $f['refreshed_at'] ?? '—' }}</td>
                 </tr>
             @endforeach
@@ -286,6 +286,7 @@
         <dl>
             <dt>Pending</dt><dd class="{{ ($report['sync']['outbox_pending'] ?? 0) > 0 ? 'warn' : 'ok' }}">{{ $report['sync']['outbox_pending'] ?? '—' }}</dd>
             <dt>In flight</dt><dd>{{ $report['sync']['outbox_leased'] ?? '—' }}</dd>
+            <dt>Waiting to retry</dt><dd class="{{ ($report['sync']['outbox_waiting_retry'] ?? 0) > 0 ? 'warn' : 'ok' }}">{{ $report['sync']['outbox_waiting_retry'] ?? '—' }}</dd>
             <dt>Permanently refused</dt><dd class="{{ ($report['sync']['outbox_failed_permanent'] ?? 0) > 0 ? 'bad' : 'ok' }}">{{ $report['sync']['outbox_failed_permanent'] ?? '—' }}</dd>
             <dt>Acknowledged</dt><dd>{{ $report['sync']['outbox_acknowledged'] ?? '—' }}</dd>
             <dt>Last acknowledged</dt><dd>{{ $report['sync']['last_acknowledged_at'] ?? 'never' }}</dd>
@@ -297,6 +298,17 @@
                 <tbody>
                 @foreach($report['sync']['permanent_failures'] as $pf)
                     <tr><td>{{ $pf['uuid'] }}</td><td>{{ $pf['family'] }}</td><td class="bad">{{ $pf['error'] }}</td></tr>
+                @endforeach
+                </tbody>
+            </table>
+        @endif
+        @if(!empty($report['sync']['waiting_retry']))
+            <p class="muted" style="margin-top:.6rem">Not accepted by the Cloud yet — tried again by itself; every other event is still sent.</p>
+            <table>
+                <thead><tr><th>Event</th><th>Family</th><th>Tries</th><th>Cloud's reason</th><th>Next try</th></tr></thead>
+                <tbody>
+                @foreach($report['sync']['waiting_retry'] as $wr)
+                    <tr><td>{{ $wr['uuid'] }}</td><td>{{ $wr['family'] }}</td><td>{{ $wr['attempts'] }}</td><td class="warn">{{ $wr['error'] }}</td><td class="muted">{{ $wr['retry_at'] ?? '—' }}</td></tr>
                 @endforeach
                 </tbody>
             </table>

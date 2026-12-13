@@ -324,4 +324,50 @@ class EdgeBootstrapV7MySqlTest extends MySqlTenantTestCase
         $this->assertSame(2, (int) EdgeLocalMeta::current()->last_applied_config_revision, 'a refused package applies nothing');
         $this->assertSame(EdgeBootstrapService::SCHEMA_VERSION, EdgeLocalMeta::current()->bootstrap_schema);
     }
+
+    /**
+     * 0.9.3 — a user the Branch Server receives whose default branch is ANOTHER branch, or whose default counter is switched off or
+     * belongs to another branch, used to be FK 1452 on `users`: the whole menu copy (first import, every refresh, the rebuild after a
+     * self-repair) was refused. The Cloud now ships this branch / no counter; the appliance normalises the same defensively.
+     */
+    public function test_a_user_with_a_default_branch_or_counter_the_branch_server_lacks_never_refuses_the_copy(): void
+    {
+        $c = DB::connection('tenant');
+        $now = now();
+        $mk = fn (array $a) => $c->table('users')->insertGetId($a + ['name' => 'U ' . uniqid(), 'email' => uniqid('u') . '@e093.test', 'password' => 'x', 'status' => 'active', 'created_at' => $now, 'updated_at' => $now]);
+        $mkTerm = fn (int $branch, string $status) => $c->table('terminals')->insertGetId(['branch_id' => $branch, 'code' => uniqid('T'), 'name' => 'T', 'requires_shift' => 1, 'status' => $status, 'created_at' => $now, 'updated_at' => $now]);
+        $termA = $mkTerm($this->branchId, 'active');
+        $termAOff = $mkTerm($this->branchId, 'inactive');
+        $termB = $mkTerm($this->branchB, 'active');
+        $manager = $mk(['employee_code' => 'MGR', 'default_branch_id' => $this->branchB, 'default_terminal_id' => $termB]);   // works at A too
+        $c->table('branch_user')->insert(['branch_id' => $this->branchId, 'user_id' => $manager, 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now]);
+        $offCounter = $mk(['employee_code' => 'OFF', 'default_branch_id' => $this->branchId, 'default_terminal_id' => $termAOff]);
+        $plain = $mk(['employee_code' => 'OK1', 'default_branch_id' => $this->branchId, 'default_terminal_id' => $termA]);
+
+        $package = $this->package();
+        $users = collect($package['sections']['users'])->keyBy('id');
+        $this->assertSame([$this->branchId, null], [(int) $users[$manager]['default_branch_id'], $users[$manager]['default_terminal_id']], 'the Cloud ships this branch, no foreign counter');
+        $this->assertNull($users[$offCounter]['default_terminal_id'], 'a switched-off counter is not shipped, so it is not anyone\'s default here');
+        $this->assertSame([$this->branchId, $termA], [(int) $users[$plain]['default_branch_id'], (int) $users[$plain]['default_terminal_id']], 'a normal user is unchanged');
+
+        $this->toEdgeDb();
+        $meta = $this->importer()->import($package);
+        $this->assertSame(EdgeLocalMeta::STATE_BOOTSTRAPPED, $meta->runtime_state);
+        $edge = DB::connection('tenant');
+        $this->assertSame($this->branchId, (int) $edge->table('users')->where('id', $manager)->value('default_branch_id'), 'the manager may operate this Branch Server');
+
+        // Defensive on the appliance: an older Cloud (or any future gap) ships foreign references — the refresh still applies.
+        $sections = $package['sections'];
+        foreach ($sections['users'] as &$u) {
+            if ((int) $u['id'] === $offCounter) {
+                $u['default_terminal_id'] = 987654;
+                $u['default_branch_id'] = 876543;
+            }
+        }
+        unset($u);
+        $refresh = $this->packageFrom($sections, 2, 'snap-2', EdgeBootstrapService::SCHEMA_VERSION);
+        $meta = $this->importer()->import($refresh);
+        $this->assertSame(2, (int) $meta->last_applied_config_revision);
+        $this->assertSame([$this->branchId, null], [(int) $edge->table('users')->where('id', $offCounter)->value('default_branch_id'), $edge->table('users')->where('id', $offCounter)->value('default_terminal_id')]);
+    }
 }

@@ -418,7 +418,9 @@ class EdgeSupplierFinanceSyncHttpMySqlTest extends MySqlTenantTestCase
         $t = $this->tick();
         $states = $this->outboxStates();
         $this->assertSame('failed_permanent', $states[$pa['event_uuid']], json_encode(['states' => $states, 'work' => $t['work']]));
-        $this->assertSame('pending', $states[$pb['event_uuid']], 'finance-incomplete → not APPLIED, retryable');
+        // 0.9.3: retryable = it steps aside (a backoff lease) so it never holds up the events behind it; retried by itself.
+        $this->assertSame('leased', $states[$pb['event_uuid']], 'finance-incomplete → not APPLIED, retryable');
+        $this->assertStringStartsWith('backoff:', $this->asEdge(fn () => (string) DB::connection('tenant')->table('edge_sync_outbox')->where('sale_uuid', $pb['event_uuid'])->value('lease_owner')));
         $mid = $this->cloudFinance();
         $this->assertSame($before['payments'], $mid['payments'], 'nothing was saved for either event');
         $this->assertSame($before['payable_a'], $mid['payable_a']);
@@ -435,6 +437,7 @@ class EdgeSupplierFinanceSyncHttpMySqlTest extends MySqlTenantTestCase
 
         // Seam off: the next tick applies the 1,000 payment exactly once; the journal is refused — ACTOR_UNAUTHORIZED, terminal.
         config(['edge.testing.fail_after_official_supplier_finance' => false]);
+        Carbon::setTestNow(now()->addSeconds(\App\Services\Edge\EdgeSyncSender::rowRetryDelaySeconds(1) + 1));
         $t2 = $this->tick();
         $states = $this->outboxStates();
         $this->assertSame('acknowledged', $states[$pb['event_uuid']], json_encode(['states' => $states, 'work' => $t2['work']]));

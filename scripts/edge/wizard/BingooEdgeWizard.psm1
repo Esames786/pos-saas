@@ -402,6 +402,19 @@ function Get-WizCloudClockSkew($ctx) {
     return [int][Math]::Round(($cloud - (Get-Date).ToUniversalTime()).TotalSeconds)
 }
 
+# The "MySQL" line of Check this PC (0.9.3). The Branch Server's OWN service is never "another MySQL": an update listed
+# BingooEdgeMySQL itself as "other MySQL services found" with a WARN (a live branch, 11 Dec) although nothing was wrong.
+function Get-WizMySqlCheck([string]$Mode, [string[]]$ServiceNames, [string]$OwnName) {
+    $names = @($ServiceNames | Where-Object { $_ })
+    $own = @($names | Where-Object { $_ -eq $OwnName })
+    $others = @($names | Where-Object { $_ -ne $OwnName })
+    if ($Mode -eq 'install' -and $own.Count -gt 0) { return @{ Level = 'warn'; Message = "$OwnName already exists - it will be reused (its root password is needed)" } }
+    if ($others.Count -gt 0) { return @{ Level = 'warn'; Message = ('other MySQL services found: ' + ($others -join ', ') + ' - Bingoo Edge uses its own and never touches them') } }
+    if ($own.Count -gt 0) { return @{ Level = 'ok'; Message = "the Branch Server's own database ($OwnName) is kept; its saved password is reused" } }
+    if ($Mode -eq 'install') { return @{ Level = 'ok'; Message = 'will be installed from the package' } }
+    return @{ Level = 'ok'; Message = 'existing server per answers' }
+}
+
 function Test-WizPrerequisites($ctx) {
     $checks = New-Object System.Collections.ArrayList
     $mode = Get-WizValue $ctx.Answers 'mysql.mode' 'install'
@@ -461,12 +474,9 @@ function Test-WizPrerequisites($ctx) {
         [void]$checks.Add((New-WizCheck 'ports' 'Ports free' $(if ((Get-WizValue $ctx.Answers 'services.register' $true)) { 'fail' } else { 'warn' }) ('in use: ' + $list + ' - never stop the Online Print Agent; ask before changing anything')))
     }
 
-    $mysqlSvc = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'mysql|maria' })
-    if ($mode -eq 'install' -and ($mysqlSvc | Where-Object { $_.Name -eq (Get-WizValue $ctx.Answers 'mysql.service_name' 'BingooEdgeMySQL') })) {
-        [void]$checks.Add((New-WizCheck 'mysql' 'MySQL' 'warn' 'BingooEdgeMySQL already exists - it will be reused (its root password is needed)'))
-    } elseif ($mysqlSvc.Count -gt 0) {
-        [void]$checks.Add((New-WizCheck 'mysql' 'MySQL' 'warn' ('other MySQL services found: ' + (($mysqlSvc | ForEach-Object { $_.Name }) -join ', ') + ' - Bingoo Edge uses its own')))
-    } else { [void]$checks.Add((New-WizCheck 'mysql' 'MySQL' 'ok' $(if ($mode -eq 'install') { 'will be installed from the package' } else { 'existing server per answers' }))) }
+    $mysqlNames = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'mysql|maria' } | ForEach-Object { [string]$_.Name })
+    $m = Get-WizMySqlCheck $mode $mysqlNames ([string](Get-WizValue $ctx.Answers 'mysql.service_name' 'BingooEdgeMySQL'))
+    [void]$checks.Add((New-WizCheck 'mysql' 'MySQL' $m.Level $m.Message))
 
     $vc = Test-WizPrereqs $ctx
     if ($vc.Code -eq 0) { [void]$checks.Add((New-WizCheck 'vcredist' 'Visual C++ runtime' 'ok' $vc.Message)) }
@@ -780,18 +790,49 @@ function Add-WizFirewallRule($ctx) {
     Write-WizLog $ctx 'ok' "firewall: inbound TCP $($ctx.Lan.HttpsPort),$($ctx.Lan.HttpPort) to the gateway only (MySQL and the PHP backends stay loopback)"
 }
 
+# The hosts file (0.9.3). Windows Defender or the DNS client can hold it for a moment ("Stream was not readable" failed a whole
+# install in the LAB, 11 Dec), so reads and writes are retried. A hosts file that EXISTS but cannot be read is never rewritten:
+# writing back only our line would wipe the PC's other entries (the old reader turned a read error into an empty file).
+function Get-WizHostsPath { return (Join-Path $env:SystemRoot 'System32\drivers\etc\hosts') }
+
+function Read-WizHostsLines([string]$Path, [int]$Tries = 10) {
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    for ($i = 1; $i -le $Tries; $i++) {
+        try { return @([IO.File]::ReadAllLines($Path)) }
+        catch { if ($i -ge $Tries) { throw ('HOSTS_UNREADABLE: ' + $_.Exception.Message) }; Start-Sleep -Milliseconds 400 }
+    }
+}
+
+function Write-WizHostsLines([string]$Path, [string[]]$Lines, [int]$Tries = 10) {
+    for ($i = 1; $i -le $Tries; $i++) {
+        try { [IO.File]::WriteAllLines($Path, $Lines, [Text.Encoding]::ASCII); return }
+        catch { if ($i -ge $Tries) { throw ('HOSTS_UNWRITABLE: ' + $_.Exception.Message) }; Start-Sleep -Milliseconds 500 }
+    }
+}
+
+# One "<ip>  <hostname>" line, every other line kept. Returns Changed and the lines it replaced (for the rollback).
+function Set-WizHostsEntry([string]$Path, [string]$Ip, [string]$Hostname, [int]$Tries = 10) {
+    $lines = @(Read-WizHostsLines $Path $Tries)
+    $re = '\s' + [regex]::Escape($Hostname) + '\s*$'
+    $keep = @($lines | Where-Object { $_ -notmatch $re })
+    $new = @($keep) + @("$Ip  $Hostname")
+    if (($new -join "`n") -eq ($lines -join "`n")) { return @{ Changed = $false; Previous = @() } }
+    Write-WizHostsLines $Path $new $Tries
+    return @{ Changed = $true; Previous = @($lines | Where-Object { $_ -match $re }) }
+}
+
+# NOT fatal: the Branch Server works without this line (each counter gets its own from the counter setup); this PC then opens
+# the Branch Server by its IP until Setup (Repair) is run again. A hosts hiccup never rolls back a whole install.
 function Add-WizHostsLine($ctx) {
     if (-not (Get-WizValue $ctx.Answers 'services.hosts_line' $true)) { return }
-    $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
-    $lines = @(Get-Content -Path $hosts -ErrorAction SilentlyContinue)
-    $re = '\s' + [regex]::Escape($ctx.Lan.Hostname) + '\s*$'
-    $keep = @($lines | Where-Object { $_ -notmatch $re })
-    $new = $keep + ("$($ctx.Lan.Ip)  $($ctx.Lan.Hostname)")
-    if (($new -join "`n") -ne ($lines -join "`n")) {
-        Set-Content -Path $hosts -Value $new -Encoding ASCII
-        Add-WizDone $ctx 'hosts' @{ Hostname = $ctx.Lan.Hostname; Previous = ($lines | Where-Object { $_ -match $re }) }
+    $path = [string](Get-WizValue $ctx 'HostsPath' (Get-WizHostsPath))   # HostsPath: tests only (strict mode: never $ctx.HostsPath)
+    try {
+        $r = Set-WizHostsEntry $path $ctx.Lan.Ip $ctx.Lan.Hostname
+        if ($r.Changed) { Add-WizDone $ctx 'hosts' @{ Hostname = $ctx.Lan.Hostname; Previous = $r.Previous; Path = $path } }
+        Write-WizLog $ctx 'ok' "hosts: $($ctx.Lan.Ip) $($ctx.Lan.Hostname)"
+    } catch {
+        Write-WizLog $ctx 'warn' ("hosts: could not add '$($ctx.Lan.Ip) $($ctx.Lan.Hostname)' ($($_.Exception.Message)). The Branch Server works; open it by IP on this PC, or run Setup again later (Repair) to add the line.")
     }
-    Write-WizLog $ctx 'ok' "hosts: $($ctx.Lan.Ip) $($ctx.Lan.Hostname)"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -947,10 +988,11 @@ function Undo-WizInstall($ctx) {
         try {
             switch ($d.Step) {
                 'hosts' {
-                    $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+                    $hosts = [string](Get-WizValue $d.Data 'Path' (Get-WizHostsPath))
                     $re = '\s' + [regex]::Escape($d.Data.Hostname) + '\s*$'
-                    $keep = @(Get-Content -Path $hosts | Where-Object { $_ -notmatch $re }) + @($d.Data.Previous | Where-Object { $_ })
-                    Set-Content -Path $hosts -Value $keep -Encoding ASCII
+                    # an unreadable file throws here and is left as it is (never rewritten from nothing)
+                    $keep = @(Read-WizHostsLines $hosts | Where-Object { $_ -notmatch $re }) + @($d.Data.Previous | Where-Object { $_ })
+                    Write-WizHostsLines $hosts $keep
                 }
                 'firewall' { Remove-NetFirewallRule -DisplayName $d.Data.Name -ErrorAction SilentlyContinue }
                 'appliance' {

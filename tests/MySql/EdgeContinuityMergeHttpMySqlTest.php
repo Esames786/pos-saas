@@ -452,6 +452,93 @@ class EdgeContinuityMergeHttpMySqlTest extends MySqlTenantTestCase
         $this->assertSame('acknowledged', $this->asEdge(fn () => DB::connection('tenant')->table('edge_sync_outbox')->where('sale_uuid', $this->cloudOrderUuid)->value('state')));
     }
 
+    /**
+     * WEBSITE ORDER (12 Dec 2026, Sandbox drill R5): a website order is held online with NO creator (created_by_user_id NULL —
+     * nobody at a till made it; every website order on production looks like this). Adopted and paid offline, the Cloud completed
+     * it in place but posted its stock as user 0: the foreign key refused the stock row, the bill was answered "not enough stock"
+     * and retried forever, and Return to Online stayed blocked. Now it is recorded once, under the person who took the money.
+     */
+    public function test_a_website_order_with_no_creator_paid_offline_lands_once_under_the_offline_cashier(): void
+    {
+        $webUuid = (string) Str::ulid();
+        $webId = $this->asCloud(function () use ($webUuid) {
+            $id = $this->makeSale($this->branchId, ['sale_no' => 'SO-WEB-1', 'sale_uuid' => $webUuid, 'order_source' => 'website', 'terminal_id' => $this->t1,
+                'shift_id' => $this->cloudShiftId, 'order_type' => 'delivery', 'status' => 'held', 'subtotal' => 150, 'grand_total' => 150, 'inventory_posted' => 0,
+                'created_by_user_id' => null, 'business_date' => DB::connection('tenant')->table('shifts')->where('id', $this->cloudShiftId)->value('business_date')]);
+            $this->makeSaleLine($id, $this->biryani, ['line_uuid' => (string) Str::ulid(), 'product_name' => 'Biryani', 'quantity' => 1, 'unit_price' => 150, 'line_total' => 150, 'kot_sent' => 0, 'kot_sent_quantity' => 0]);
+
+            return $id;
+        });
+        $this->assertSame('refreshed:initial', $this->tick()['work']['stock']);
+        $this->asEdge(fn () => app(LiveStateMirror::class)->apply($this->cloudLiveState()));
+        $adopted = $this->goLocalAndAdopt();
+        $this->assertSame(1, $adopted['held_sales'], json_encode($adopted));
+        $this->asEdge(function () use ($webUuid) {
+            $user = User::on('tenant')->find($this->userId);
+            $order = SalesOrder::on('tenant')->where('sale_uuid', $webUuid)->firstOrFail();
+            $settled = app(EdgeLocalPosService::class)->settleHeldSale((int) $order->id, ['client_uuid' => (string) Str::uuid(), 'payments' => [['payment_method_id' => $this->cashMethodId, 'amount' => 150]]], $user, $this->t1);
+            $this->assertSame('paid', $settled->status);
+        });
+
+        $this->bridgeFailures = [];
+        $this->tick();
+        $row = $this->asEdge(fn () => DB::connection('tenant')->table('edge_sync_outbox')->where('sale_uuid', $webUuid)->first(['state', 'last_error']));
+        $this->assertSame('acknowledged', $row->state, 'the Cloud accepted it at once: ' . $row->last_error);
+        $this->asCloud(function () use ($webId, $webUuid) {
+            $c = DB::connection('tenant');
+            $o = $c->table('sales_orders')->where('id', $webId)->first();
+            $this->assertSame(['paid', $this->userId, 1, 'SO-WEB-1'], [$o->status, (int) $o->created_by_user_id, (int) $o->inventory_posted, $o->sale_no], 'completed in place, under the offline cashier');
+            $this->assertSame(1, $c->table('sales_orders')->where('sale_uuid', $webUuid)->count(), 'never a second copy');
+            $this->assertSame(1, $c->table('sale_payments')->where('sales_order_id', $webId)->count(), 'one payment');
+            $this->assertSame([$this->userId], $c->table('stock_ledgers')->where('reference_type', 'sales_order')->where('reference_id', $webId)->pluck('created_by_user_id')->map(fn ($v) => (int) $v)->all(),
+                'the stock row names a real user (was user 0, refused by the foreign key)');
+        });
+    }
+
+    /**
+     * MORE THAN 200 OFFLINE BILLS (12 Dec 2026, Sandbox drill R6 — 1,000 offline bills): every bill reached the Cloud exactly once,
+     * yet Return to Online stayed blocked by RECONCILIATION_NOT_CLEAN. The tick asked the Cloud about the newest 200 outbox rows
+     * only (its answer limit) but judged EVERY row, so the older acknowledged bills looked "missing on the Cloud". Now every row not
+     * acknowledged yet + the newest 200 acknowledged are asked (in chunks) and only those are judged.
+     */
+    public function test_more_than_200_offline_bills_all_on_the_cloud_reconcile_clean(): void
+    {
+        $this->assertSame('refreshed:initial', $this->tick()['work']['stock']);
+        $this->asEdge(fn () => app(LiveStateMirror::class)->apply($this->cloudLiveState()));
+        $this->goLocalAndAdopt();   // the shop is offline (local_active): the case of drill R6, where the reconciliation runs every tick
+        $rows = [];
+        for ($i = 0; $i < 230; $i++) {
+            $rows[] = ['uuid' => (string) Str::ulid(), 'hash' => hash('sha256', 'offline-bill-' . $i)];
+        }
+        // The appliance: 230 offline bills, every one acknowledged by the Cloud when it was sent (same uuid + content hash).
+        $this->asEdge(function () use ($rows) {
+            $c = DB::connection('tenant');
+            foreach (array_chunk($rows, 100) as $chunk) {
+                $c->table('edge_sync_outbox')->insert(array_map(fn ($r) => ['sale_uuid' => $r['uuid'], 'envelope_schema_version' => 'edge-sale-envelope-v4',
+                    'config_revision' => 1, 'activation_epoch' => 1, 'envelope' => '{}', 'content_hash' => $r['hash'], 'state' => 'acknowledged',
+                    'attempts' => 1, 'acknowledged_at' => now(), 'created_at' => now(), 'updated_at' => now()], $chunk));
+            }
+        });
+        // The Cloud: each of them applied once, by this device.
+        $this->asCloud(function () use ($rows) {
+            $c = DB::connection('tenant');
+            foreach (array_chunk($rows, 100) as $chunk) {
+                $c->table('edge_inbound_sale_ingestions')->insert(array_map(fn ($r) => ['sale_uuid' => $r['uuid'], 'content_hash' => $r['hash'],
+                    'envelope_schema_version' => 'edge-sale-envelope-v4', 'tenant_id' => $this->cloudTenantId, 'branch_id' => $this->branchId,
+                    'device_public_uuid' => $this->cloudDeviceUuid, 'activation_epoch' => 1, 'config_revision' => 1, 'ingestion_uuid' => (string) Str::ulid(),
+                    'status' => 'applied', 'ingested_at' => now(), 'created_at' => now(), 'updated_at' => now()], $chunk));
+            }
+        });
+
+        $this->bridgeFailures = [];
+        $work = $this->tick()['work'];
+        $this->assertSame('local_sync', $work['kind'], json_encode($work));
+        $this->assertTrue($work['reconciled'], json_encode($work));
+        $this->assertSame([], array_diff_key((array) $work['findings'], ['in_sync' => true]), 'nothing "missing on the Cloud": ' . json_encode($work['findings']));
+        $this->assertTrue($work['clean'], 'reconciliation is clean, so Return to Online is not blocked');
+        $this->assertNotNull($this->asEdge(fn () => DB::connection('tenant')->table('edge_local_meta')->value('reconcile_clean_at')));
+    }
+
     /** R4 — cancelled ONLINE just before the cut but sold and paid offline: the paid bill is the truth, recorded as sold. */
     public function test_an_order_cancelled_online_after_the_copy_but_paid_offline_is_recorded_as_sold(): void
     {
