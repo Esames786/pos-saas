@@ -365,6 +365,61 @@ class PurchaseRevisionMySqlTest extends MySqlTenantTestCase
     }
 
     /**
+     * PURCHASE-VOID-STOCK-COST-1 (12 Dec, a catering client: "delete these purchases — extra entries / wrong rate, we'll
+     * post them again"; refused because the item was made purchase-only in October). inventory:expense-purchase-stock moved
+     * each bill's 1400 share to the category's cost head on the bill date and wrote the stock out. Voiding such a receipt
+     * now undoes that entry with the invoice, on the same day, and moves no stock; Edit still refuses it.
+     */
+    public function test_a_receipt_written_off_to_cost_is_voided_with_that_cost_and_no_stock_moves(): void
+    {
+        PurchasingSetting::tenantDefault()->update(['supplier_running_account' => true]);
+        $supplier = $this->newSupplier('PED StockCost Supplier');
+        $head = $this->costHead('5160', 'PED Kitchen Cost');
+        $khoya = $this->item('PED StockCost Khoya', true);
+        $category = DB::connection('tenant')->table('categories')->insertGetId(['name' => 'PED StockCost group', 'slug' => 'ped-stockcost-group',
+            'code' => 'PEDSC1', 'sort_order' => 0, 'is_active' => 1, 'cogs_account_id' => $head, 'created_at' => now(), 'updated_at' => now()]);
+        $khoya->update(['category_id' => $category]);
+        [$wrong, $wrongBill] = $this->purchase($supplier, [[$khoya, 5, 200]], '2025-11-05', '2025-11-05');   // 1,000 — the mistake
+        [$right, $rightBill] = $this->purchase($supplier, [[$khoya, 2, 300]], '2025-11-06', '2025-11-06');   //   600 — stays
+        $this->pay($supplier, 1600, '2025-11-07');                                                              // pays both
+
+        $this->assertSame(0, Artisan::call('inventory:expense-purchase-stock', ['tenant_code' => self::STORE_CODE,
+            '--products' => (string) $khoya->id, '--yes' => true]), Artisan::output());
+        $costOf = fn (GoodsReceipt $g) => JournalEntry::where('source_type', 'grn_line_stock_expense')
+            ->where('source_id', $this->lineOf($g, $khoya)->id)->where('is_reversal', false)->sole();
+        $this->assertEqualsWithDelta([1000, 600], [$this->onDay('5160', '2025-11-05'), $this->onDay('5160', '2025-11-06')], 0.001);
+        $this->assertEqualsWithDelta(0, $this->stock($khoya), 0.001, 'the command wrote the stock out');
+        $stockRows = StockLedger::where('product_id', $khoya->id)->count();
+
+        // Edit stays refused, Void is offered.
+        $this->owner()->get($this->url('/goods-receipts/' . $wrong->id))->assertOk()
+            ->assertSee('Void it and post it again')->assertSee('data-grn-void>', false)->assertSee('data-grn-void-form', false)
+            ->assertSee('no stock moves')->assertDontSee('data-grn-edit>', false);
+        $this->revise($wrong, [$this->lineOf($wrong, $khoya)->id => [5, 150]])->assertSessionHasErrors('revise');
+
+        $this->owner()->post($this->url('/goods-receipts/' . $wrong->id . '/void'), ['revision_no' => 0, 'void_reason' => 'extra entry by mistake',
+            'void_date_mode' => 'original'])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame(['voided', 'voided'], [$wrong->fresh()->status, $wrongBill->fresh()->status]);
+        $this->assertSame('2025-11-05', JournalEntry::where('reversed_entry_id', $costOf($wrong)->id)->sole()->entry_date->toDateString(),
+            'its stock-to-cost entry is wiped on its own date with the invoice');
+        $this->assertEqualsWithDelta([0, 0, 0], [$this->onDay('5160', '2025-11-05'), $this->onDay('1400', '2025-11-05'),
+            $this->onDay('2100', '2025-11-05')], 0.001, 'nothing left on that day: cost, inventory, payable');
+        $this->assertEqualsWithDelta(600, $this->onDay('5160', '2025-11-06'), 0.001, 'the other purchase keeps its cost');
+        $this->assertSame(1, JournalEntry::where('source_type', 'grn_line_stock_expense')->where('is_reversal', false)
+            ->whereNotExists(fn ($q) => $q->from('journal_entries as r')->whereColumn('r.reversed_entry_id', 'journal_entries.id'))
+            ->whereIn('source_id', [$this->lineOf($wrong, $khoya)->id, $this->lineOf($right, $khoya)->id])->count());
+        $this->assertSame($stockRows, StockLedger::where('product_id', $khoya->id)->count(), 'no stock moved');
+        $this->assertEqualsWithDelta(0, $this->stock($khoya), 0.001);
+        $this->assertEqualsWithDelta(1000, array_sum(array_column(app(SupplierRunningAccountService::class)->unallocatedCredits($supplier->id), 'remaining')),
+            0.001, 'what was paid on it is "Not on any invoice", ready for the purchase posted again');
+        $this->assertEqualsWithDelta(-1000, (float) $supplier->fresh()->current_balance, 0.001, 'paid 1,000 ahead');
+        $this->assertContains('Its items were already written off to cost earlier (purchase-only), so that cost entry was undone '
+            . 'with it and no stock moved now.', GoodsReceiptRevision::where('goods_receipt_id', $wrong->id)->sole()->changes);
+        $this->assertBooksAgree($supplier, [$khoya]);
+    }
+
+    /**
      * PNL-DETAIL-RECOST-1 (6 Nov, found on Khatri's P&L: 5100-3 showed "Kashif kitchen 1,59,600 · Other −1,59,600" and
      * 5001 no detail) — the P&L detail names the bill's supplier for its recost and for an edit's corrected journal too.
      */

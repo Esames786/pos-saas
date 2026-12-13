@@ -234,11 +234,14 @@ class GoodsReceiptController extends Controller
         // PURCHASE-EDIT-1: Edit / Void on this page, the reason when they are not possible, and the change history.
         $editOn = TenantFeatures::on(TenantFeatures::PURCHASE_EDIT);
         $blocked = $editOn ? app(PurchaseRevisionService::class)->blockedReason($goodsReceipt) : null;
+        // PURCHASE-VOID-STOCK-COST-1: a receipt Edit refuses may still be voided (its items were written off to cost).
+        $voidBlocked = $editOn && $blocked !== null
+            ? app(PurchaseRevisionService::class)->blockedReason($goodsReceipt, GoodsReceiptRevision::VOID) : $blocked;
         $editing = $editOn && $blocked === null && ($request ?? request())->boolean('edit');
         $revisions = $editOn ? GoodsReceiptRevision::where('goods_receipt_id', $goodsReceipt->id)->with('createdBy')
             ->orderByDesc('revision_no')->get() : collect();
 
-        return view('tenant.goods-receipts.show', compact('goodsReceipt', 'ledgers', 'editOn', 'blocked', 'editing', 'revisions'));
+        return view('tenant.goods-receipts.show', compact('goodsReceipt', 'ledgers', 'editOn', 'blocked', 'voidBlocked', 'editing', 'revisions'));
     }
 
     /**
