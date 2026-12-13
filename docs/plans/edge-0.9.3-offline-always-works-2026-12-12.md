@@ -37,6 +37,33 @@ Branch `feat/edge-0.9.3` (from production `618ac787`). Appliance release + small
 |---|---|---|
 | 10 | ✅ kit done 12 Dec evening (settle held bills + close tables; R2 pauses the self-heal and samples every 2 s — R2 PASSED: Cloud saw sick 15 s after the stop; old-wizard hosts line seeded; outbox + Cloud registry dumped when Return to Online stays blocked). Rerun R5/R6/R3 on a package with fix 13. Was: Sandbox kit: before Return to Online also settle the held bills and the open table carried over from the Cloud (OPEN_TABLES / HELD_CHECKS are designed blockers), so R6 and R3 end in standby; R2: sample the appliance every 2 s around the MySQL stop and keep its own log | run all-20261212-144526: R6 back_to_standby false (1 table + 2 held bills), R3 knock-on (still local_active), R2 MySQL back before a 20 s beat saw it down |
 
+## Sandbox proof on the released package (all-20261213-043519, branch 40195d1a — fixes 1–15): ALL 13 PASS
+
+| Drill | Result |
+|---|---|
+| prereqs, test Cloud, fresh 0.9.0 install, R1 update 0.9.0 → 0.9.3 over a corrupt database, 0.9.1 path | PASS |
+| R2 MySQL crash + stop | PASS |
+| R7 Detach / Re-attach | PASS |
+| R8 email alert | PASS (854 s) |
+| R5 Switch to Offline (with Cloud, no Cloud, during a repair) | PASS |
+| R4 data folder deleted, no internet | PASS |
+| R6 1,000 offline bills, MySQL wiped while offline | PASS — 1000/1000 on the Cloud, 0 duplicates, healed alone in 301 s, back to standby (fix 14 proven) |
+| R3 power cut while writing | PASS — ready 76 s |
+| R3r real restart | PASS — STANDBY_READY 108 s after boot, authority + print workers running (fix 15 proven) |
+
+Gate on 40195d1a (worktree frozen, fingerprint unchanged start to end): fast set 772 tests, only the 6 known unrelated failures; MySQL 3,562 tests, only the known order-dependent pair (EdgeJournal, EdgeLiveStateMirror), both OK alone.
+Release: `BingooEdge-0.9.3-edge.zip` 161,473,523 bytes, sha256 `a1e22253f980e835ff551935edd28fa19fa33828f91f44220474b63873f03af6`, built from 40195d1a with the release key; audit, signature and checksums OK. The production merge below adds only Cloud-side files (KK-ASKS), so the package needs no rebuild.
+
+## Deployment record — 13 Dec 2026 ~07:40 PKT (owner asleep; his word: "dont ask me anything you do it for self")
+
+- Production 8a6246ec (KK-ASKS-20261213) merged into the branch first: `45b89482`; reset command = production's version (fix 12 superseded, same `order_day_counters` line); targeted tests OK (CateringDocumentSameLines 3, CateringTenantReset 5, TenantResetFailClosed 3, PurchaseRevision 13, OrderDayNumber 5, EdgeInboundSaleIngestion 14, EdgeContinuityMergeHttp 15; Edge Unit+Feature 585).
+- Before: no sales touched in 30 min on any tenant, 0 open shifts at Khatri / Kashif Food; smoke 13 tenants tb_diff 0, neg_on_disallowed 0, department_negative 0.
+- `Merge EDGE-093-OFFLINE-ALWAYS-1` = `5655b07b`, pushed (origin == HEAD). Server: rollback tag `pre-e093-44e03804`, `git pull --ff-only`, view:clear + view:cache. No migration, route or config file in the change.
+- After: smoke identical to before (incl. every role's permission count), 0 new errors in the log, bingoopos.com + 3 shop logins 200. The 16 log errors at 00:00 UTC (`pos_tenant_kashifkitchen.jobs` missing) are older than the deploy.
+- Kashif Food: `plan_modules` id 160 (plan 12, module offline_edge) 0 → 1. Every tenant checked through the real access service before/after: only kashiffood changed (module_disabled → module_enabled). KF Owner has the screen + security permissions.
+- Download page: new private folder `public/edge-dl/<token>/` (token kept in `D:\BingooEdgeRelease-093\upload-token.txt`, not in git), zip sha256 checked on the server. Guide adds: Kashif Food users need an employee code first (6 of 7 have none; offline login = code + PIN).
+- Rollback: `git reset --hard pre-e093-44e03804` on the server (Cloud), `plan_modules` id 160 back to 0.
+
 ## Sandbox proof on the 0.9.3 package (all-20261212-215740, branch 84600e6e — fixes 1–13, before fix 14)
 
 | Drill | Result |
