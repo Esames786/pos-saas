@@ -102,10 +102,12 @@
     <div class="card mb-3">
         <div class="card-body">
             <h5 class="mb-1">Opening hours</h5>
-            <p class="text-muted small mb-3">Outside these hours the website says it is closed. A closing time earlier than the opening time means after midnight (12:00 → 04:00).</p>
+            <p class="text-muted small mb-1">Outside these hours the website says it is closed. A closing time earlier than the opening time means after midnight (12:00 → 04:00).</p>
+            {{-- WEB-PRAYER-BREAK-1 --}}
+            <p class="text-muted small mb-3">Namaz break: between these two times the website takes no orders and tells the customer when it takes orders again (e.g. Friday 13:00 → 14:00 for Jumma). Leave both empty for no break.</p>
             <div class="table-responsive">
-                <table class="table table-sm align-middle mb-3" style="max-width: 640px;">
-                    <thead><tr><th>Day</th><th>Opens</th><th>Closes</th><th>Closed all day</th></tr></thead>
+                <table class="table table-sm align-middle mb-3" style="max-width: 900px;">
+                    <thead><tr><th>Day</th><th>Opens</th><th>Closes</th><th>Closed all day</th><th>Namaz break from</th><th>Break to</th></tr></thead>
                     <tbody>
                     @foreach(\App\Models\Tenant\WebSetting::DAYS as $day => $label)
                         @php $h = $hours[$day] ?? ['open' => null, 'close' => null, 'closed' => false]; @endphp
@@ -114,6 +116,8 @@
                             <td><input type="time" name="hours[{{ $day }}][open]" class="form-control form-control-sm" value="{{ old("hours.$day.open", $h['open']) }}"></td>
                             <td><input type="time" name="hours[{{ $day }}][close]" class="form-control form-control-sm" value="{{ old("hours.$day.close", $h['close']) }}"></td>
                             <td><input type="checkbox" value="1" name="hours[{{ $day }}][closed]" class="form-check-input" {{ old("hours.$day.closed", $h['closed']) ? 'checked' : '' }}></td>
+                            <td><input type="time" name="hours[{{ $day }}][break_from]" class="form-control form-control-sm" aria-label="{{ $label }} namaz break from" value="{{ old("hours.$day.break_from", $h['break_from'] ?? null) }}"></td>
+                            <td><input type="time" name="hours[{{ $day }}][break_to]" class="form-control form-control-sm" aria-label="{{ $label }} namaz break to" value="{{ old("hours.$day.break_to", $h['break_to'] ?? null) }}"></td>
                         </tr>
                     @endforeach
                     </tbody>
@@ -121,7 +125,8 @@
             </div>
             <label class="form-label" for="closed-message">Message when closed</label>
             <input type="text" name="closed_message" id="closed-message" class="form-control" maxlength="255" style="max-width: 640px;"
-                   value="{{ old('closed_message', $settings->closed_message) }}" placeholder="Sorry, we are closed right now. We open at 12:00 PM.">
+                   value="{{ old('closed_message', $settings->closed_message) }}" placeholder="We are closed right now. We open at 12:00 PM.">
+            <div class="form-text">Leave empty and the website shows the right opening time for each day by itself. A time typed here is shown on every day.</div>
         </div>
     </div>
 

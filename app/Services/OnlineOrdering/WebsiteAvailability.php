@@ -50,11 +50,44 @@ class WebsiteAvailability
                 'branches' => $branches];
         }
 
+        // WEB-PRAYER-BREAK-1: din ke beech namaz ka waqfa (Jumma 1:00 → 2:00). Waqt ke andar ho kar bhi
+        // order nahi; customer ko saaf bataye kab dobara. Band ka apna paigham (closed_message) yahan
+        // nahi lagta — us me aksar khulne ka waqt likha hota hai, jo waqfe par ghalat hai.
+        if ($until = $this->breakUntil($hours, $now)) {
+            return ['open' => false, 'reason' => 'break', 'opens_at' => $until,
+                'message' => 'We are on a prayer break. We take orders again at '.$until.'.',
+                'branches' => $branches];
+        }
+
         if (! collect($branches)->contains(fn ($b) => $b['delivery'] || $b['pickup'])) {
             return $base + ['open' => false, 'reason' => 'no_staff', 'message' => 'We are not taking online orders right now. Please try again shortly.'];
         }
 
         return $base + ['open' => true, 'reason' => null, 'message' => null];
+    }
+
+    /**
+     * WEB-PRAYER-BREAK-1 — aaj ka waqfa abhi chal raha ho to us ke khatam hone ka waqt ("2:00 PM"),
+     * warna null. Waqfa usi din ke andar hota hai (shuru < khatam); band din ka waqfa nahi ginta.
+     *
+     * @param  array<string, array{open: ?string, close: ?string, closed: bool, break_from?: ?string, break_to?: ?string}>  $hours
+     */
+    public function breakUntil(array $hours, CarbonImmutable $now): ?string
+    {
+        $today = $hours[$this->dayKey($now)] ?? null;
+        $from = $today['break_from'] ?? null;
+        $to = $today['break_to'] ?? null;
+        if (! $today || ! empty($today['closed']) || ! $from || ! $to || $from >= $to) {
+            return null;
+        }
+
+        $t = $now->format('H:i');
+        if ($t < $from || $t >= $to) {
+            return null;
+        }
+        [$h, $m] = array_map('intval', explode(':', $to));
+
+        return $now->setTime($h, $m)->format('g:i A');
     }
 
     /** @param  array<string, array{open: ?string, close: ?string, closed: bool}>  $hours */

@@ -214,6 +214,37 @@ class OnlineOrderingSetupMySqlTest extends MySqlTenantTestCase
         $this->owner()->put($this->url('/online-ordering/settings'), $input)->assertSessionHasErrors('hours.tue.open');
     }
 
+    public function test_a_namaz_break_is_saved_shown_and_checked(): void
+    {
+        // WEB-PRAYER-BREAK-1: Opening hours ki table me har din ka "Namaz break from / to".
+        $input = $this->settingsInput();
+        $input['hours']['fri'] += ['break_from' => '13:00', 'break_to' => '14:00'];
+        $input['hours']['sun'] = ['open' => '', 'close' => '', 'closed' => '1', 'break_from' => '13:00', 'break_to' => '14:00'];
+        $this->owner()->put($this->url('/online-ordering/settings'), $input)->assertRedirect()->assertSessionHasNoErrors();
+
+        $s = WebSetting::tenantDefault()->fresh();
+        $this->assertEquals(['open' => '12:00', 'close' => '04:00', 'closed' => false, 'break_from' => '13:00', 'break_to' => '14:00'], $s->hours['fri'], 'MySQL JSON keys apni tarteeb me rakhta hai.');
+        $this->assertSame(['open' => '12:00', 'close' => '04:00', 'closed' => false], $s->hours['thu'], 'Bina waqfe ka din bilkul pehle jaisa.');
+        $this->assertSame(['open' => null, 'close' => null, 'closed' => true], $s->hours['sun'], 'Band din par waqfa nahi rakhte.');
+
+        $page = $this->owner()->get($this->url('/online-ordering/settings'))->assertOk()->assertSee('Namaz break from')->getContent();
+        $this->assertMatchesRegularExpression('/name="hours\[fri\]\[break_from\]"[^>]*value="13:00"/', $page);
+        $this->assertMatchesRegularExpression('/name="hours\[fri\]\[break_to\]"[^>]*value="14:00"/', $page);
+        $this->assertMatchesRegularExpression('/name="hours\[thu\]\[break_from\]"[^>]*value=""/', $page);
+
+        // Aadha ya ulta waqfa = saaf ghalti, aur pehle se saved waqfa nahi badalta.
+        foreach ([['13:00', ''], ['', '14:00'], ['14:00', '13:00'], ['13:00', '13:00']] as [$from, $to]) {
+            $bad = $this->settingsInput();
+            $bad['hours']['fri'] += ['break_from' => $from, 'break_to' => $to];
+            $this->owner()->put($this->url('/online-ordering/settings'), $bad)->assertSessionHasErrors('hours.fri.break_from');
+        }
+        $this->assertSame('13:00', WebSetting::tenantDefault()->fresh()->hours['fri']['break_from']);
+
+        // Dono khaali = waqfa hat gaya.
+        $this->owner()->put($this->url('/online-ordering/settings'), $this->settingsInput())->assertSessionHasNoErrors();
+        $this->assertSame(['open' => '12:00', 'close' => '04:00', 'closed' => false], WebSetting::tenantDefault()->fresh()->hours['fri']);
+    }
+
     // ── delivery areas ───────────────────────────────────────────────────────────────────────
 
     public function test_the_areas_page_lists_the_master_list_and_saves_fees(): void
