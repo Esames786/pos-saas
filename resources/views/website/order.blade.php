@@ -627,13 +627,27 @@ label.f span.req::after { content:" *"; color:var(--brand); }
     if (today.open && today.close && !today.closed && inWin(toMin(today.open), toMin(today.close), m)) { return (toMin(today.close) - m + 1440) % 1440; }
     return null;
   }
+  // WEB-PRAYER-BREAK-1: minutes until today's namaz break starts (null = no break ahead today).
+  function minutesToBreak() {
+    if (!D.hours) { return null; }
+    var days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'], t = shopNow(), m = shopMin();
+    var today = D.hours[days[t.getUTCDay()]] || {};
+    if (today.closed || !today.break_from || !today.break_to) { return null; }
+    var from = toMin(today.break_from);
+    return m < from ? from - m : null;
+  }
 
   function paintStatus() {
     var p = $('statusPill');
     var open = branchOpen();
     p.className = 'pill ' + (open ? 'open' : 'closed');
-    var left = open ? minutesToClose() : null;
-    p.textContent = open ? (left !== null && left <= 60 ? 'Open · closes in ' + dur(left) : 'Open now') : (D.status.opens_at ? 'Closed · opens ' + D.status.opens_at : 'Closed');
+    var left = open ? minutesToClose() : null, brk = open ? minutesToBreak() : null;
+    var soon = brk !== null && brk <= 60 && (left === null || brk < left)
+      ? 'Open · prayer break in ' + dur(brk)
+      : (left !== null && left <= 60 ? 'Open · closes in ' + dur(left) : 'Open now');
+    p.textContent = open ? soon
+      : (D.status.reason === 'break' ? 'Prayer break · orders again ' + D.status.opens_at
+        : (D.status.opens_at ? 'Closed · opens ' + D.status.opens_at : 'Closed'));
     $('etaPill').textContent = S.type === 'pickup' ? 'Ready in ' + D.settings.pickupEta + ' min' : 'Delivery in ' + etaMin() + ' min';
     var msg = !D.status.open ? D.status.message : (!open ? (S.type === 'pickup' ? 'Pick-up is not available right now.' : 'Delivery is not available right now.') : '');
     $('notice').hidden = !msg;

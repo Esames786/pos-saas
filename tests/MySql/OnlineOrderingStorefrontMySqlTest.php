@@ -174,6 +174,44 @@ class OnlineOrderingStorefrontMySqlTest extends MySqlTenantTestCase
         $this->assertTrue($status['branches'][$this->branchA]['pickup'], 'Pick-Up ka terminal khaali = Delivery wala.');
     }
 
+    public function test_a_namaz_break_closes_the_page_with_its_own_message_and_google_sees_two_parts(): void
+    {
+        // WEB-PRAYER-BREAK-1: Jumma 1:00 → 2:00 website band, apne paigham ke saath; baaqi waqt pehle jaisa.
+        $this->menuFixture();
+        $hours = array_map(fn () => ['open' => '11:30', 'close' => '00:30', 'closed' => false], WebSetting::DAYS);
+        $hours['fri'] += ['break_from' => '13:00', 'break_to' => '14:00'];
+        WebSetting::tenantDefault()->update(['is_enabled' => true, 'hours' => $hours,
+            'closed_message' => 'Sorry, we are closed right now. We open at 11:30 AM.']);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-18 13:30', 'Asia/Karachi'));   // Friday
+        $html = $this->get('http://'.$this->host.'/order')->assertOk()->getContent();
+        $this->assertInlineScriptsParse($html, 'order page', 'minutesToBreak');
+        $payload = $this->payload($html);
+        $this->assertSame('break', $payload['status']['reason']);
+        $this->assertFalse($payload['status']['open']);
+        $this->assertSame('2:00 PM', $payload['status']['opens_at']);
+        $this->assertSame('We are on a prayer break. We take orders again at 2:00 PM.', $payload['status']['message'],
+            'Haath se likha "We open at 11:30 AM" waqfe par nahi.');
+        $this->assertEquals(['open' => '11:30', 'close' => '00:30', 'closed' => false, 'break_from' => '13:00', 'break_to' => '14:00'],
+            $payload['hours']['fri'], 'Page ko waqfa pata hai (patti: "prayer break in …").');
+
+        // Google ke liye: Friday do hisse, baaqi din ek.
+        $this->assertSame(1, preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $m));
+        $spec = collect(json_decode($m[1], true)['openingHoursSpecification']);
+        $this->assertSame([['11:30', '13:00'], ['14:00', '00:30']],
+            $spec->where('dayOfWeek', 'Friday')->map(fn ($h) => [$h['opens'], $h['closes']])->values()->all());
+        $this->assertSame([['11:30', '00:30']], $spec->where('dayOfWeek', 'Thursday')->map(fn ($h) => [$h['opens'], $h['closes']])->values()->all());
+
+        // Waqfe ki hadd: 12:59 aur 2:00 PM par waqfa nahi; Thursday 1:30 par bhi nahi.
+        $svc = app(WebsiteAvailability::class);
+        $s = WebSetting::tenantDefault()->fresh();
+        foreach (['2026-12-18 12:59', '2026-12-18 14:00', '2026-12-17 13:30'] as $at) {
+            $this->assertNotSame('break', $svc->status($s, CarbonImmutable::parse($at, 'Asia/Karachi'))['reason'], $at);
+        }
+        $this->assertSame('break', $svc->status($s, CarbonImmutable::parse('2026-12-18 13:00', 'Asia/Karachi'))['reason']);
+        $this->assertSame('hours', $svc->status($s, CarbonImmutable::parse('2026-12-18 09:00', 'Asia/Karachi'))['reason'], 'Khulne se pehle = band, waqfa nahi.');
+    }
+
     public function test_with_pick_up_switched_off_only_delivery_is_offered(): void
     {
         // Malik (29 Oct, WEB-PICKUP-SWITCH-1): "pickup band kardo".

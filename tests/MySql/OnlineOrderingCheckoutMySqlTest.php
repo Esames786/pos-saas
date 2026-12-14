@@ -326,6 +326,32 @@ class OnlineOrderingCheckoutMySqlTest extends MySqlTenantTestCase
         $this->assertSame($before + 1, SalesOrder::count());
     }
 
+    public function test_a_namaz_break_refuses_orders_and_says_when_they_start_again(): void
+    {
+        // WEB-PRAYER-BREAK-1: Jumma 1:00 → 2:00 checkout mana; usi din pehle/baad aur doosre din waisa hi.
+        $hours = array_map(fn () => ['open' => '00:00', 'close' => '23:59', 'closed' => false], WebSetting::DAYS);
+        $hours['fri'] += ['break_from' => '13:00', 'break_to' => '14:00'];
+        WebSetting::tenantDefault()->update(['hours' => $hours]);
+        $order = fn () => $this->checkout(['type' => 'pickup', 'lines' => [['option' => 'combo:'.$this->deal->id, 'qty' => 1]]]);
+
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-17 13:00', 'Asia/Karachi'));   // Thursday
+        $this->openShift();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-17 13:30', 'Asia/Karachi'));
+        $order()->assertCreated();
+
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-18 12:59', 'Asia/Karachi'));   // Friday
+        $order()->assertCreated();
+
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-18 13:30', 'Asia/Karachi'));
+        $res = $order()->assertStatus(422)->assertJsonValidationErrors('closed');
+        $this->assertSame('We are on a prayer break. We take orders again at 2:00 PM.', $res->json('errors.closed.0'));
+        $this->assertSame(2, SalesOrder::count(), 'Waqfe me order bana hi nahi.');
+
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-18 14:00', 'Asia/Karachi'));
+        $order()->assertCreated();
+        $this->assertSame(3, SalesOrder::count());
+    }
+
     public function test_a_closed_website_or_an_empty_counter_refuses_and_a_double_tap_is_one_order(): void
     {
         // Koi shift nahi: order aaye aur kahin ghanti na baje — website mana kare.

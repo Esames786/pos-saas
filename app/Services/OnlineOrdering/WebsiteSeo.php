@@ -75,6 +75,15 @@ class WebsiteSeo
         $hours = [];
         foreach ((array) ($s->hours ?: WebSetting::defaultHours()) as $d => $h) {
             if (isset($days[$d]) && empty($h['closed']) && ! empty($h['open']) && ! empty($h['close'])) {
+                // WEB-PRAYER-BREAK-1: waqfa khule waqt ke andar ho to Google ko do hisse (khulna → waqfa, waqfa → band).
+                $from = $h['break_from'] ?? null;
+                $to = $h['break_to'] ?? null;
+                if ($from && $to && $h['open'] <= $from && $from < $to && ($h['close'] <= $h['open'] || $to <= $h['close'])) {
+                    $hours[] = ['@type' => 'OpeningHoursSpecification', 'dayOfWeek' => $days[$d], 'opens' => $h['open'], 'closes' => $from];
+                    $hours[] = ['@type' => 'OpeningHoursSpecification', 'dayOfWeek' => $days[$d], 'opens' => $to, 'closes' => $h['close']];
+
+                    continue;
+                }
                 $hours[] = ['@type' => 'OpeningHoursSpecification', 'dayOfWeek' => $days[$d], 'opens' => $h['open'], 'closes' => $h['close']];
             }
         }

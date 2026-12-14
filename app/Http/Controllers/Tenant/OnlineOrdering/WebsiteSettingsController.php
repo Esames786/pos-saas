@@ -59,6 +59,9 @@ class WebsiteSettingsController extends Controller
             'hours.*.open' => ['nullable', 'date_format:H:i'],
             'hours.*.close' => ['nullable', 'date_format:H:i'],
             'hours.*.closed' => ['nullable', 'boolean'],
+            // WEB-PRAYER-BREAK-1: din ke beech ka waqfa (dono khaali = koi waqfa nahi).
+            'hours.*.break_from' => ['nullable', 'date_format:H:i'],
+            'hours.*.break_to' => ['nullable', 'date_format:H:i'],
             'closed_message' => ['nullable', 'string', 'max:255'],
             'auto_cancel_enabled' => ['nullable', 'boolean'],
             'auto_cancel_minutes' => ['nullable', 'required_if:auto_cancel_enabled,1', 'integer', 'min:5', 'max:240'],
@@ -84,6 +87,19 @@ class WebsiteSettingsController extends Controller
                 ]);
             }
             $hours[$day] = ['open' => $row['open'] ?? null, 'close' => $row['close'] ?? null, 'closed' => $closed];
+
+            // WEB-PRAYER-BREAK-1: waqfa usi din ke andar — shuru aur khatam dono, shuru pehle. Band din
+            // par waqfa bemaani, is liye nahi rakhte. Waqfa na ho to din ki shakl bilkul pehle jaisi.
+            $from = $closed ? null : ($row['break_from'] ?? null);
+            $to = $closed ? null : ($row['break_to'] ?? null);
+            if ((bool) $from !== (bool) $to || ($from && $from >= $to)) {
+                throw ValidationException::withMessages([
+                    "hours.$day.break_from" => "$label: enter when the break starts and when it ends (start before end), or leave both empty.",
+                ]);
+            }
+            if ($from) {
+                $hours[$day] += ['break_from' => $from, 'break_to' => $to];
+            }
         }
 
         $routes = $this->routes($data['routes'] ?? [], $branchIds);
