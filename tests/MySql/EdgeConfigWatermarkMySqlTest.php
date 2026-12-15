@@ -106,6 +106,45 @@ class EdgeConfigWatermarkMySqlTest extends MySqlTenantTestCase
         $this->assertSame(1, $r1);
     }
 
+    /**
+     * EDGE-COPY-BRANCH-SETTINGS-1 — widening a section (a branch rule, a layout switch) changes the shipped rows while no
+     * updated_at moves. The column sets are therefore in the watermark, so a deploy that widens one mints a NEW revision the
+     * appliance applies (never a same-revision content conflict).
+     */
+    public function test_the_shipped_column_sets_are_part_of_the_watermark(): void
+    {
+        $svc = new class(app(OfflineEdgeEntitlementService::class), app(TenancyManager::class), app(EdgePairingService::class)) extends EdgeBootstrapService {
+            public ?string $widened = null;
+
+            public function watermarkFor(Branch $b): string
+            {
+                return $this->sourceRevision($b);
+            }
+
+            protected function sectionColumnsFingerprint(): string
+            {
+                return $this->widened ?? parent::sectionColumnsFingerprint();
+            }
+        };
+        $branch = Branch::on('tenant')->find($this->branchId);
+        $before = $svc->watermarkFor($branch);
+        $this->assertSame($this->watermark(), $before, 'the real watermark carries the real column sets');
+        $svc->widened = 'a section gained a column';
+        $after = $svc->watermarkFor($branch);
+        $this->assertNotSame($before, $after, 'a widened section changes the watermark with no row edited');
+        $this->assertSame($this->allocate($before) + 1, $this->allocate($after), 'and mints the next revision');
+
+        $ref = new \ReflectionClass(EdgeBootstrapService::class);
+        $sets = array_map(fn ($name) => $ref->getConstant($name), ['BRANCH_SECTION_COLUMNS', 'RECEIPT_LAYOUT_SECTION_COLUMNS']);
+        foreach (['sales_return_approval_mode', 'manual_discount_approval_mode', 'hide_amounts_from_operators', 'default_delivery_charge', 'delivery_charge_locked'] as $column) {
+            $this->assertContains($column, $sets[0], "the branch rule [$column] reaches the Branch Server");
+        }
+        foreach (['show_cancel_cross', 'order_type_font_size', 'table_font_size'] as $column) {
+            $this->assertContains($column, $sets[1], "the KOT layout switch [$column] reaches the Branch Server");
+        }
+        $this->assertNotContains('show_item_note', $sets[1], 'no installed Branch Server carries show_item_note yet: naming it fails the refresh');
+    }
+
     public function test_every_supported_mutation_class_changes_the_watermark_and_mints_a_new_revision(): void
     {
         $conn = DB::connection('tenant');

@@ -67,6 +67,43 @@ class EdgeBootstrapService
     private const PRINTER_SECTION_COLUMNS = ['id', 'branch_id', 'name', 'code', 'printer_type', 'print_role', 'supports_reminder', 'ip_address', 'port', 'paper_size', 'characters_per_line', 'is_default', 'is_active', 'agent_enabled'];
     private const RESTAURANT_TABLE_SECTION_COLUMNS = ['id', 'branch_id', 'restaurant_floor_id', 'table_no', 'name', 'capacity', 'status', 'sort_order'];
 
+    /**
+     * The bound branch row the appliance RECEIVES. The offline POS enforces the SAME branch rules as the Cloud only for what is
+     * listed here — an unlisted column stays at its local column default (EDGE-COPY-BRANCH-SETTINGS-1, 15 Dec 2026: the return
+     * and discount approval modes, hide-amounts and the delivery charge + lock were missing, so offline a return needed no
+     * manager where the Cloud requires one and the Cloud then refused the synced return). The appliance applies the row with
+     * a whole-row update (EdgeLocalConfigRefreshApplier::applyBranch), so a column is listed only once every paired appliance's
+     * package carries its migration (these: 2026_08_11_000005, 2026_09_01_000001/000003 and older — every 0.9.x has them).
+     */
+    private const BRANCH_SECTION_COLUMNS = [
+        'id', 'code', 'name', 'business_type', 'allow_negative_stock',
+        'held_kot_cancellation_approval_mode', 'held_kot_line_cancellation_approval_mode',
+        'timezone', 'tax_registration_no', 'is_tax_enabled', 'show_tax_number_on_invoice', 'receipt_footer',
+        'address', 'phone', 'email', 'status',
+        'manual_discount_approval_mode', 'sales_return_approval_mode', 'hide_amounts_from_operators',
+        'default_delivery_charge', 'delivery_charge_locked',
+    ];
+    private const BRANCH_BOOLEAN_COLUMNS = ['allow_negative_stock', 'is_tax_enabled', 'show_tax_number_on_invoice', 'hide_amounts_from_operators', 'delivery_charge_locked'];
+
+    /**
+     * The receipt / KOT / reminder layout columns the appliance RECEIVES: the Edge print worker renders the canonical Blades from
+     * THIS row, so every switch they read must replicate. PRINT-LAYOUT-ROWS-1 (canonical 468b9ef) row/time sizes and divider /
+     * category toggles; KOT-ORDER-NOTE-1 (114413b9), KOT-DEAL-HEADING-1 (7230a7b3), RECEIPT-CUSTOMER-SIZE-1 (c8e333d9);
+     * KOT-CANCEL-CROSS-1 (28 Nov 2026) show_cancel_cross / order_type_font_size / table_font_size — held back until every
+     * paired appliance carried 2026_11_28_000001 (an 0.9.0 appliance lacked the columns and its refresh would have failed);
+     * listed since EDGE-COPY-BRANCH-SETTINGS-1 (15 Dec 2026, every paired appliance on 0.9.3).
+     * NOT listed yet: show_day_no (ORDER-DAY-NO-1 — the appliance gives no number, so the switch would print nothing more) and
+     * show_item_note (ITEM-NOTE-1, 2026_12_15_000001 — no installed package carries the column: naming it fails the refresh).
+     */
+    private const RECEIPT_LAYOUT_SECTION_COLUMNS = [
+        'id', 'branch_id', 'document_type', 'paper_size', 'show_logo', 'show_branch_name', 'show_branch_address', 'show_branch_phone', 'show_tax_number',
+        'show_cashier_name', 'show_customer_name', 'show_table_info', 'show_order_no', 'show_order_time', 'show_updated_time', 'show_print_time', 'show_item_codes', 'show_payment_breakdown', 'header_text', 'footer_text', 'font_size', 'kot_font_size',
+        'item_font_size', 'time_font_size', 'show_column_dividers', 'show_category_header',
+        'show_order_note', 'show_deal_as_heading', 'customer_font_size',
+        'show_cancel_cross', 'order_type_font_size', 'table_font_size',
+        'is_active',
+    ];
+
     public function __construct(
         private readonly OfflineEdgeEntitlementService $entitlement,
         private readonly TenancyManager $tenancy,
@@ -620,6 +657,10 @@ class EdgeBootstrapService
         // W6: the contract generation is part of the watermark, so a schema bump always mints a NEW config revision (an
         // already-bootstrapped appliance applies it as a newer revision instead of a same-revision content conflict).
         $wm[] = 'bootstrap_schema=' . self::SCHEMA_VERSION;
+        // EDGE-COPY-BRANCH-SETTINGS-1: the column sets the appliance receives are part of the watermark as well — widening a
+        // section (a branch rule, a layout switch) changes the shipped rows without touching any updated_at, and must mint a
+        // NEW revision, never a same-revision content conflict.
+        $wm[] = 'section_columns=' . $this->sectionColumnsFingerprint();
         $add('payment_methods'); $add('restaurant_floors', 'branch_id');
         // EDGE OFFLINE-READINESS FIX (24 Nov 2026): restaurant_tables and printers by their SHIPPED configuration content, not
         // max(updated_at) — dine-in occupancy and print-agent health rewrite those rows all day (configContentWatermark()).
@@ -689,6 +730,27 @@ class EdgeBootstrapService
      * Real edits (IP, port, name, role, enabled; a table added, renamed, disabled or removed) still change this hash. It is
      * cheap: a branch has a handful of printers and tables.
      */
+    /** The column sets the appliance receives, as one fingerprint — part of the watermark (EDGE-COPY-BRANCH-SETTINGS-1). */
+    protected function sectionColumnsFingerprint(): string
+    {
+        return hash('sha256', json_encode([self::BRANCH_SECTION_COLUMNS, self::RECEIPT_LAYOUT_SECTION_COLUMNS, self::PRINTER_SECTION_COLUMNS, self::RESTAURANT_TABLE_SECTION_COLUMNS]));
+    }
+
+    /**
+     * The bound branch row, exactly BRANCH_SECTION_COLUMNS, read fresh from the table (never from however the caller loaded the
+     * model: a column missing from a partial model would ship as NULL into a NOT NULL local column and fail the refresh).
+     */
+    private function branchRow(Branch $branch): array
+    {
+        $row = (array) DB::connection('tenant')->table('branches')->where('id', $branch->id)->first(self::BRANCH_SECTION_COLUMNS);
+        foreach (self::BRANCH_BOOLEAN_COLUMNS as $column) {
+            $row[$column] = (bool) ($row[$column] ?? false);
+        }
+        $row['id'] = (int) $row['id'];
+
+        return $row;
+    }
+
     private function configContentWatermark($query, array $columns, ?callable $normalize = null): string
     {
         $rows = [];
@@ -968,16 +1030,7 @@ class EdgeBootstrapService
 
         return [
             'tenant' => [['tenant_code' => $tenant->tenant_code, 'business_name' => $tenant->business_name, 'currency_code' => $tenant->currency_code]],
-            'branch' => [[
-                'id' => $branch->id, 'code' => $branch->code, 'name' => $branch->name, 'business_type' => $branch->business_type,
-                'allow_negative_stock' => (bool) $branch->allow_negative_stock,
-                'held_kot_cancellation_approval_mode' => $branch->held_kot_cancellation_approval_mode,
-                'held_kot_line_cancellation_approval_mode' => $branch->held_kot_line_cancellation_approval_mode,
-                'timezone' => $branch->timezone,
-                'tax_registration_no' => $branch->tax_registration_no, 'is_tax_enabled' => (bool) $branch->is_tax_enabled,
-                'show_tax_number_on_invoice' => (bool) $branch->show_tax_number_on_invoice, 'receipt_footer' => $branch->receipt_footer,
-                'address' => $branch->address, 'phone' => $branch->phone, 'email' => $branch->email, 'status' => $branch->status,
-            ]],
+            'branch' => [$this->branchRow($branch)],
             'terminals' => $rows($conn->table('terminals')->where('branch_id', $b)->where('status', 'active'),
                 ['id', 'branch_id', 'code', 'name', 'device_identifier', 'requires_shift', 'status']),
             // CATEGORY-BRANCH-SCOPE-1: the appliance receives its own branch's categories plus the
@@ -1037,18 +1090,7 @@ class EdgeBootstrapService
             'printers' => $rows($conn->table('printers')->where(fn ($q) => $q->where('branch_id', $b)->orWhereNull('branch_id')),
                 self::PRINTER_SECTION_COLUMNS),
             'receipt_layout_settings' => $rows($conn->table('receipt_layout_settings')->where('branch_id', $b),
-                ['id', 'branch_id', 'document_type', 'paper_size', 'show_logo', 'show_branch_name', 'show_branch_address', 'show_branch_phone', 'show_tax_number',
-                 'show_cashier_name', 'show_customer_name', 'show_table_info', 'show_order_no', 'show_order_time', 'show_updated_time', 'show_print_time', 'show_item_codes', 'show_payment_breakdown', 'header_text', 'footer_text', 'font_size', 'kot_font_size',
-                 // PRINT-LAYOUT-ROWS-1 (canonical 468b9ef) — the row/time sizes and divider/category toggles must replicate too.
-                 'item_font_size', 'time_font_size', 'show_column_dividers', 'show_category_header',
-                 // CANONICAL REHEARSAL chunks 10-11 (15 Nov 2026): KOT-ORDER-NOTE-1 (show_order_note, canonical 114413b9),
-                 // KOT-DEAL-HEADING-1 (show_deal_as_heading, 7230a7b3), RECEIPT-CUSTOMER-SIZE-1 (customer_font_size, c8e333d9) —
-                 // the Edge print worker renders the canonical KOT / receipt Blades from THIS row, so every switch they read replicates.
-                 // KOT-CANCEL-CROSS-1 (28 Nov 2026): show_cancel_cross / order_type_font_size / table_font_size are NOT listed
-                 // YET — the appliance updates a layout row with every key it receives, and an installed 0.9.0 appliance has no
-                 // such columns, so naming them here would fail its config refresh. Add them once every paired appliance runs a
-                 // package that carries 2026_11_28_000001 (manifest note). Until then the Branch Server prints today's KOT.
-                 'show_order_note', 'show_deal_as_heading', 'customer_font_size', 'is_active']),
+                self::RECEIPT_LAYOUT_SECTION_COLUMNS),
             // same §16 parity rule: routing accepts branch-or-GLOBAL mappings (EDGE-DEALS-MENU-COPY-1: never one for another
             // branch's category — $mappingRows above).
             'category_printer_mappings' => $mappingRows,

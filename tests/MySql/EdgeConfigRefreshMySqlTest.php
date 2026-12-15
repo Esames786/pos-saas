@@ -718,6 +718,66 @@ class EdgeConfigRefreshMySqlTest extends MySqlTenantTestCase
         $this->assertNotContains($n['bread'], $grid);
     }
 
+    /**
+     * EDGE-COPY-BRANCH-SETTINGS-1 — the branch rules the offline POS enforces, and the KOT cancel layout, are the Cloud's.
+     * Before: the copy never carried them, so the Branch Server ran on column defaults — a return needed NO manager where
+     * the Cloud requires one (the Cloud then refused the synced return: APPROVAL_REQUIRED), every discount needed a manager
+     * where the Cloud auto-approves, cashiers saw expected cash where amounts are hidden, the delivery charge was free to
+     * type, and the KOT printed without the cancel cross / big order type / TABLE.
+     */
+    public function test_branch_approval_privacy_and_delivery_rules_and_the_kot_cancel_layout_reach_the_branch_server(): void
+    {
+        $c = DB::connection('tenant');
+        $returnGate = new \ReflectionMethod(\App\Services\Edge\EdgeLocalReturnService::class, 'needsManagerApproval');
+        $discountGate = new \ReflectionMethod(\App\Services\Edge\EdgeLocalPosService::class, 'consumeManualDiscountApproval');
+        $local = fn () => Branch::on('tenant')->find($this->branchId);
+        $discount = fn () => $discountGate->invoke(app(\App\Services\Edge\EdgeLocalPosService::class),
+            ['manual_discount_amount' => 50], [], $local(), \App\Models\Tenant\User::on('tenant')->firstOrFail(), 1, null);
+
+        $v2 = $this->cloudPackage(2, 'snap-branch-rules', function ($cloud) {
+            $cloud->table('branches')->where('id', $this->branchId)->update([
+                'sales_return_approval_mode' => Branch::SALES_RETURN_MANAGER_REQUIRED,
+                'manual_discount_approval_mode' => Branch::MANUAL_DISCOUNT_AUTO_APPROVE,
+                'hide_amounts_from_operators' => 1,
+                'default_delivery_charge' => 150, 'delivery_charge_locked' => 1,
+                'updated_at' => now()->addMinute(),
+            ]);
+            $cloud->table('receipt_layout_settings')->insert(['branch_id' => $this->branchId, 'document_type' => 'kot', 'is_active' => 1,
+                'show_cancel_cross' => 1, 'order_type_font_size' => 19, 'table_font_size' => 20, 'created_at' => now(), 'updated_at' => now()]);
+        });
+        $this->importer()->import($v2);
+
+        $branch = $c->table('branches')->where('id', $this->branchId)->first();
+        $this->assertSame(Branch::SALES_RETURN_MANAGER_REQUIRED, $branch->sales_return_approval_mode);
+        $this->assertSame(Branch::MANUAL_DISCOUNT_AUTO_APPROVE, $branch->manual_discount_approval_mode);
+        $this->assertSame([1, 150.0, 1], [(int) $branch->hide_amounts_from_operators, (float) $branch->default_delivery_charge, (int) $branch->delivery_charge_locked]);
+
+        // The offline gates read the synced row: a return now asks for a manager, a discount does not, amounts are hidden.
+        $this->assertTrue($returnGate->invoke(app(\App\Services\Edge\EdgeLocalReturnService::class), $local()), 'an offline return needs a manager where the Cloud requires one');
+        $discount(); // auto-approve on the Cloud = no manager offline either (it throws when one is required)
+        $this->assertFalse(app(\App\Support\AmountVisibility::class)->allows(null, $local()), 'expected cash stays hidden from operators offline');
+
+        $kot = $c->table('receipt_layout_settings')->where('document_type', 'kot')->first();
+        $this->assertNotNull($kot, 'the KOT layout row reaches the Branch Server');
+        $this->assertSame([1, 19, 20], [(int) $kot->show_cancel_cross, (int) $kot->order_type_font_size, (int) $kot->table_font_size]);
+
+        // And back: the Cloud relaxes the return rule and requires a manager for discounts — the next refresh follows.
+        $v3 = $this->cloudPackage(3, 'snap-branch-rules-2', fn ($cloud) => $cloud->table('branches')->where('id', $this->branchId)->update([
+            'sales_return_approval_mode' => Branch::SALES_RETURN_AUTO_APPROVE,
+            'manual_discount_approval_mode' => Branch::MANUAL_DISCOUNT_MANAGER_REQUIRED,
+            'hide_amounts_from_operators' => 0, 'updated_at' => now()->addMinutes(2),
+        ]));
+        $this->importer()->import($v3);
+        $this->assertFalse($returnGate->invoke(app(\App\Services\Edge\EdgeLocalReturnService::class), $local()));
+        $this->assertTrue(app(\App\Support\AmountVisibility::class)->allows(null, $local()));
+        try {
+            $discount();
+            $this->fail('a manual discount must need a manager offline where the Cloud requires one');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->assertArrayHasKey('manager_approval_id', $e->errors());
+        }
+    }
+
     private function edgeRuntime(): \App\Support\Pos\PosRuntime
     {
         $c = app(\App\Support\Pos\CloudPosRuntimeFactory::class)->make($this->branchId, 'A');

@@ -3697,9 +3697,9 @@ return [
         ],
         '2026_11_28_000001_add_kot_cancel_cross_and_line_sizes' => [
             'MIGRATION' => '2026_11_28_000001_add_kot_cancel_cross_and_line_sizes',
-            'CLASSIFICATION' => 'EDGE_SCHEMA_SAFE',
+            'CLASSIFICATION' => 'EDGE_REQUIRED',
             'TABLES_CHANGED' => ['receipt_layout_settings'],
-            'EDGE_CODE_REFERENCES' => ['EscPosPayloadService::kot() + the canonical KOT Blade read show_cancel_cross / order_type_font_size / table_font_size NULL-SAFE (a row without them prints today\'s ticket)', 'EdgeBootstrapService receipt_layout_settings column list deliberately does NOT carry them yet'],
+            'EDGE_CODE_REFERENCES' => ['EscPosPayloadService::kot() + the canonical KOT Blade read show_cancel_cross / order_type_font_size / table_font_size NULL-SAFE (a row without them prints today\'s ticket)', 'EdgeBootstrapService::RECEIPT_LAYOUT_SECTION_COLUMNS (replicated since EDGE-COPY-BRANCH-SETTINGS-1, 15 Dec 2026)', 'EdgeLocalBootstrapImporter / EdgeLocalConfigRefreshApplier (whole-row upsert)'],
             'ADDITIVE_ONLY' => true,
             'DATA_REWRITE' => false,
             'LOCK_RISK' => 'low',
@@ -3708,7 +3708,7 @@ return [
             'UPGRADE_TEST' => 'Tests\\MySql\\EdgeTenantMigrationUpgradeMySqlTest::test_kot_cancel_cross_and_line_sizes_upgrade_an_older_appliance',
             'OWNER_REVIEW_REQUIRED' => false,
             'BASELINE' => false,
-            'NOTE' => 'KOT-CANCEL-CROSS-1 (Khatri owner, 28 Nov 2026): receipt_layout_settings.show_cancel_cross BOOLEAN DEFAULT 0 AFTER show_deal_as_heading, order_type_font_size + table_font_size TINYINT UNSIGNED NULL AFTER customer_font_size — a crossed, double-size cancel heading and own sizes for the KOT order-type and TABLE lines (OFF / NULL = today\'s ticket). Carried, NOT yet replicated: the appliance applies a layout row with a whole-row update (EdgeLocalConfigRefreshApplier::upsertSection), so naming a column an installed appliance (0.9.0) lacks would fail its config refresh. The bootstrap column list adds the three columns only after every paired appliance runs a package that carries this migration (Edge owner). Until then the Branch Server prints today\'s KOT, which it reads null-safe.',
+            'NOTE' => 'KOT-CANCEL-CROSS-1 (Khatri owner, 28 Nov 2026): receipt_layout_settings.show_cancel_cross BOOLEAN DEFAULT 0 AFTER show_deal_as_heading, order_type_font_size + table_font_size TINYINT UNSIGNED NULL AFTER customer_font_size — a crossed, double-size cancel heading and own sizes for the KOT order-type and TABLE lines (OFF / NULL = today\'s ticket). Carried, NOT yet replicated: the appliance applies a layout row with a whole-row update (EdgeLocalConfigRefreshApplier::upsertSection), so naming a column an installed appliance (0.9.0) lacks would fail its config refresh. The bootstrap column list adds the three columns only after every paired appliance runs a package that carries this migration (Edge owner). Until then the Branch Server prints today\'s KOT, which it reads null-safe. EDGE-COPY-BRANCH-SETTINGS-1 (15 Dec 2026): every paired appliance runs 0.9.3 (it carries this migration), so the three columns are now replicated — EDGE_SCHEMA_SAFE -> EDGE_REQUIRED, like the other replicated layout switches.',
         ],
         '2026_12_10_000001_add_health_and_detach_to_edge_branch_authority_leases' => [
             'MIGRATION' => '2026_12_10_000001_add_health_and_detach_to_edge_branch_authority_leases',
