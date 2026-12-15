@@ -44,3 +44,14 @@ Owner, 15 Dec: "teekh hai fix kardo" — after the ITEM-NOTE-1 deploy check foun
 
 ## Rollout
 Deploy; nothing to switch. Check the next Urdu-name website bill at Khatri.
+
+## Deployment record (16 Dec 2026, ~00:04 PKT)
+
+- Owner's word: "kardo deploy". Merge `72b105fe` (fix `a47961d8` + map `c712afbb`), pushed, origin == HEAD.
+- `deploy.sh` exit 0, tenants ok=13, nothing to migrate (no schema change). No maintenance mode; PHP-FPM reload.
+- Permissions: no role lost anything, no user lost a role. Smoke 13/13 tb_diff=0, neg_on_disallowed=0,
+  department_negative=0. Log errors 54 → 54 (all 54 are this bug's 1366, the last two at 23:28 PKT before the deploy:
+  a bill reprint of the same Urdu-name website order, jobs 187106/187107, stored with no raw payload).
+- Live check (read-only, prod): job 187107 (that bill) rebuilt in memory with the new code: 1,141 bytes, valid UTF-8,
+  both words of the Urdu customer name whole on the slip. The job row was not touched.
+- Next: watch the next Urdu-name website bill and the first Urdu item instruction at that tenant (no new 1366 lines).
