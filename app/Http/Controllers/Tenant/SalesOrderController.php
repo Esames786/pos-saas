@@ -585,6 +585,7 @@ class SalesOrderController extends Controller
                         'tax_amount'         => $lineTax,
                         'line_total'         => $lineTotal,
                         'modifiers'          => $line['modifiers'] ?? [],
+                        'kitchen_note'       => \App\Support\ItemNote::clean($line['kitchen_note'] ?? null),
                         'kot_sent'           => $sentQuantity > 0,
                         'kot_sent_quantity'  => $sentQuantity,
                         'pack_unit_id'       => $line['pack_unit_id'] ?? null,
@@ -909,6 +910,8 @@ class SalesOrderController extends Controller
             'lines.*.discount_amount'    => ['nullable', 'numeric', 'min:0'],
             'lines.*.tax_amount'         => ['nullable', 'numeric', 'min:0'],
             'lines.*.modifiers'          => ['nullable', 'string'],
+            // ITEM-NOTE-1: the cashier's typed instruction for this item.
+            'lines.*.kitchen_note'       => ['nullable', 'string', 'max:'.\App\Support\ItemNote::MAX],
             // MEDICAL-COUNTER-1: the pack a line is sold in (checked against the product in CounterPacks).
             'lines.*.pack_unit_id'       => ['nullable', 'integer'],
             'lines.*.entered_quantity'   => ['nullable', 'numeric', 'min:0'],

@@ -673,6 +673,8 @@ class POSController extends Controller
             'lines.*.line_kind'       => ['nullable', 'string', 'max:30'],
             'lines.*.variant_name'    => ['nullable', 'string', 'max:190'],
             'lines.*.modifiers'       => ['nullable', 'array'],
+            // ITEM-NOTE-1 (display only): the typed instruction, so the preview shows it like the bill.
+            'lines.*.kitchen_note'    => ['nullable', 'string', 'max:'.\App\Support\ItemNote::MAX],
             // MEDICAL-COUNTER-1 (display only): the pack a line is in and the batch the counter shows.
             'lines.*.pack_unit_id'    => ['nullable', 'integer'],
             'lines.*.batch_note'      => ['nullable', 'string', 'max:160'],
@@ -804,6 +806,7 @@ class POSController extends Controller
                 ? ($keyToId[$line['parent_line_key']] ?? null)
                 : null;
             $saleLine->modifiers = $line['modifiers'] ?? [];
+            $saleLine->kitchen_note = \App\Support\ItemNote::clean($line['kitchen_note'] ?? null);
             $saleLine->setRelation('product', $product);
             // MEDICAL-COUNTER-1: the preview says "2 Strip = 20 Tablet · B:…" exactly as the printed bill will.
             if ($product && ($pack = rescue(fn () => \App\Support\CounterPacks::resolve($product, (array) $line, $qty), null, false))) {

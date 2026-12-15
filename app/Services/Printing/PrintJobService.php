@@ -1070,6 +1070,8 @@ class PrintJobService
                 'show_table_info' => (bool) ($layout?->show_table_info ?? true),
                 'show_bingoo_branding' => (bool) ($layout?->show_bingoo_branding ?? false),
                 'show_day_no' => (bool) ($layout?->show_day_no ?? false),
+                // ITEM-NOTE-1: the typed instruction under the item, only where the reminder switch is on (strict: NULL = OFF).
+                'show_item_note' => ($layout?->show_item_note ?? null) === true,
             ],
             'lines' => $lines,
             'cancelled_lines' => $cancelled,

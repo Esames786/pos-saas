@@ -280,7 +280,7 @@
                                         <br><small style="padding-left:8ch">+ {{ $modifier['name'] }}</small>
                                     @endif
                                 @endforeach
-                                @if($dealLine->kitchen_note)
+                                @if($dealLine->kitchen_note && (($layout ?? null)?->show_item_note ?? null) === true)
                                     <br><small style="padding-left:8ch">⚑ {{ $dealLine->kitchen_note }}</small>
                                 @endif
                             </td>

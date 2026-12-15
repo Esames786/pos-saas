@@ -311,6 +311,8 @@ class HeldSaleController extends Controller
             'lines.*.quantity'            => 'nullable|numeric|min:0.001',
             'lines.*.unit_price'          => 'nullable|numeric|min:0',
             'lines.*.modifiers'           => 'nullable|string',
+            // ITEM-NOTE-1: the cashier's typed instruction for this item.
+            'lines.*.kitchen_note'        => 'nullable|string|max:'.\App\Support\ItemNote::MAX,
             // MEDICAL-COUNTER-1: the pack a line is sold in.
             'lines.*.pack_unit_id'        => 'nullable|integer',
             'lines.*.entered_quantity'    => 'nullable|numeric|min:0',
@@ -844,6 +846,7 @@ class HeldSaleController extends Controller
                 'tax_amount'         => 0,
                 'line_total'         => $lineTotal,
                 'modifiers'          => $this->normalizeLineModifiers($line['modifiers'] ?? null),
+                'kitchen_note'       => \App\Support\ItemNote::clean($line['kitchen_note'] ?? null),
                 'kot_sent'           => $kotSent,
                 'kot_sent_quantity'  => $kotSentQty,
                 'pack_unit_id'       => $pack['pack_unit_id'] ?? null,

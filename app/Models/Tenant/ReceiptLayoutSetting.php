@@ -35,6 +35,8 @@ class ReceiptLayoutSetting extends Model
         'show_cancel_cross',
         // ORDER-DAY-NO-1: the order number of the day (DI-129), big, on the bill / every KOT / the reminder (default OFF)
         'show_day_no',
+        // ITEM-NOTE-1: the instruction typed on one item ("less spicy") under it; on the KOT layout it also shows the POS box (default OFF)
+        'show_item_note',
     ];
 
     public const SUPPORTED_DOCUMENT_TYPES = ['receipt', 'kot', 'reminder'];
@@ -50,7 +52,7 @@ class ReceiptLayoutSetting extends Model
         'show_item_codes', 'show_payment_breakdown', 'show_bingoo_branding',
         'show_delivery_details', 'show_vehicle_number', 'show_order_type',
         'show_column_dividers', 'show_category_header', 'show_heading_stars',
-        'show_bill_barcode', 'show_order_note', 'show_deal_as_heading', 'show_cancel_cross', 'show_day_no',
+        'show_bill_barcode', 'show_order_note', 'show_deal_as_heading', 'show_cancel_cross', 'show_day_no', 'show_item_note',
         'header_text', 'footer_text', 'font_size', 'kot_font_size',
         'item_font_size', 'time_font_size', 'customer_font_size',
         'order_type_font_size', 'table_font_size', 'is_active',
@@ -85,6 +87,7 @@ class ReceiptLayoutSetting extends Model
             'show_deal_as_heading'    => 'boolean',
             'show_cancel_cross'       => 'boolean',
             'show_day_no'             => 'boolean',
+            'show_item_note'          => 'boolean',
             'is_active'               => 'boolean',
             'font_size'               => 'integer',
             'kot_font_size'           => 'integer',
@@ -96,6 +99,30 @@ class ReceiptLayoutSetting extends Model
             'order_type_font_size'    => 'integer',
             'table_font_size'         => 'integer',
         ];
+    }
+
+    /**
+     * ITEM-NOTE-1: does this branch take a typed instruction per item? Yes when the KOT layout that prints its
+     * tickets (the branch's own row, else the shared one — the same pick as EscPosPayloadService::layoutFor) has
+     * the switch ON. Strict: no row, no column or NULL = OFF.
+     */
+    public static function itemNoteOn(?int $branchId): bool
+    {
+        try {
+            $layout = static::where('document_type', 'kot')
+                ->where(function ($q) use ($branchId) {
+                    $q->whereNull('branch_id');
+                    if ($branchId) {
+                        $q->orWhere('branch_id', $branchId);
+                    }
+                })
+                ->orderByDesc('branch_id')
+                ->first();
+        } catch (\Throwable) {
+            return false; // an older database without the column
+        }
+
+        return $layout !== null && $layout->show_item_note === true;
     }
 
     public function branch()

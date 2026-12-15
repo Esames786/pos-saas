@@ -177,6 +177,16 @@ class EscPosPayloadService
         return $no !== '' && $layout !== null && (bool) ($layout->show_day_no ?? false) ? $no : null;
     }
 
+    /**
+     * ITEM-NOTE-1 — the instruction a cashier typed on one item prints only where the layout's "Item instruction"
+     * switch is on. Strict, like show_order_note: no layout row, no column or NULL = OFF (on 15 Dec 2026 no tenant
+     * had a single noted line, so nothing that printed before disappears).
+     */
+    private function itemNoteOn(?\App\Models\Tenant\ReceiptLayoutSetting $layout): bool
+    {
+        return $layout !== null && ($layout->show_item_note ?? null) === true;
+    }
+
     /** The branch's saved layout row for this document type (null = never configured). */
     private function layoutFor(?int $branchId, string $documentType): ?\App\Models\Tenant\ReceiptLayoutSetting
     {
@@ -374,7 +384,8 @@ class EscPosPayloadService
                     $out .= $this->subRow('  + ' . $modifier['name'], $sub);
                 }
             }
-            if (!empty($line['kitchen_note'])) {
+            // ITEM-NOTE-1: the typed instruction only where the reminder layout switch is on (OFF / missing = none).
+            if (!empty($line['kitchen_note']) && (bool) ($layout['show_item_note'] ?? false)) {
                 $out .= $this->subRow('  NOTE: ' . $line['kitchen_note'], $sub, true);
             }
             $out .= $rule . "\n";   // separator after each reminder item, matching the KOT
@@ -1031,9 +1042,6 @@ class EscPosPayloadService
             if ($packLine = \App\Support\CounterPacks::receiptLine($line)) {
                 $out .= $this->sized('  ' . $packLine . "\n", $rowTall);
             }
-            if ($line->kitchen_note) {
-                $out .= "  * {$line->kitchen_note}\n";
-            }
 
             // Free choices (and price cuts) sit UNDER the item as name-only sub-rows; a component has no price.
             foreach ($parts['labels'] as $modifier) {
@@ -1043,6 +1051,12 @@ class EscPosPayloadService
                     $label .= ' (' . ($delta > 0 ? '+' : '') . number_format($delta, 2) . ')';
                 }
                 $out .= $this->sized($label . "\n", $rowTall);
+            }
+            // ITEM-NOTE-1: the typed instruction, only where the bill layout switch is on (OFF / no row = none). Under the
+            // item's free choices and above a paid add-on row, where the browser bill (receipt.blade.php) puts it; wrapped to
+            // the bill width with its indent, so a long one never runs off the paper.
+            if ($line->kitchen_note && $this->itemNoteOn($layout)) {
+                $out .= $this->subRow('  * ' . $line->kitchen_note, $rowTall);
             }
             // WEBSITE-ADDON-OWN-LINE-1: a PAID add-on is its own row — how many, at what, for how much — so the
             // packer reads "2 sauces", not a "+100" folded into the rice's rate.
@@ -1343,7 +1357,7 @@ class EscPosPayloadService
             $indent = '    ';
             foreach (\App\Support\KotDealGroups::build($lines, $sale->lines, $comboNames, $qtyOf) as $entry) {
                 if ($entry['kind'] === 'item') {
-                    $out .= $this->kotItemRow($entry['line'], $qtyOf($entry['line']), $eventType, $rowBig, $dividers, $rule, $comboNames, $dealScale);
+                    $out .= $this->kotItemRow($entry['line'], $qtyOf($entry['line']), $eventType, $rowBig, $dividers, $rule, $comboNames, $dealScale, $this->itemNoteOn($layout));
 
                     continue;
                 }
@@ -1362,7 +1376,7 @@ class EscPosPayloadService
                     foreach ($this->lineModifiers($line) as $modifier) {
                         $out .= $this->subRow($indent . '    + ' . $modifier['name'], $itemScale);
                     }
-                    if ($line->kitchen_note) {
+                    if ($line->kitchen_note && $this->itemNoteOn($layout)) {
                         $out .= $this->subRow($indent . '    NOTE: ' . $line->kitchen_note, $itemScale, true);
                     }
                 }
@@ -1373,7 +1387,7 @@ class EscPosPayloadService
                 if (($line->line_kind ?? 'standard') === 'combo_header') {
                     continue;
                 }
-                $out .= $this->kotItemRow($line, $qtyOf($line), $eventType, $rowBig, $dividers, $rule, $comboNames, $dealScale);
+                $out .= $this->kotItemRow($line, $qtyOf($line), $eventType, $rowBig, $dividers, $rule, $comboNames, $dealScale, $this->itemNoteOn($layout));
             }
         }
 
@@ -1406,7 +1420,7 @@ class EscPosPayloadService
      * deal name under a deal's item (COMBO-KOT-DEAL-NAME-1), then variant, modifiers, the cook's note
      * and a rule. Nothing printed for a quantity of zero.
      */
-    private function kotItemRow($line, float $qtyToPrint, string $eventType, array $rowBig, bool $dividers, string $rule, $comboNames, array $dealScale): string
+    private function kotItemRow($line, float $qtyToPrint, string $eventType, array $rowBig, bool $dividers, string $rule, $comboNames, array $dealScale, bool $showNote = false): string
     {
         if ($qtyToPrint <= 0) {
             return '';
@@ -1435,7 +1449,7 @@ class EscPosPayloadService
         foreach ($this->lineModifiers($line) as $modifier) {
             $out .= $this->subRow('  + ' . $modifier['name'], $sub);
         }
-        if ($line->kitchen_note) {
+        if ($line->kitchen_note && $showNote) {
             $out .= $this->subRow('  NOTE: ' . $line->kitchen_note, $sub, true);
         }
 

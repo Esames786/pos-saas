@@ -32,7 +32,7 @@ class ComboModifierKotIntegrityMySqlTest extends MySqlTenantTestCase
     {
         parent::setUp();
         DB::setDefaultConnection('tenant');
-        $this->cleanTenant(['print_jobs', 'kot_batch_lines', 'kot_batches', 'sales_order_lines', 'sales_orders', 'category_printer_mappings', 'printers', 'products', 'categories', 'terminals', 'branches', 'users']);
+        $this->cleanTenant(['print_jobs', 'kot_batch_lines', 'kot_batches', 'sales_order_lines', 'sales_orders', 'category_printer_mappings', 'receipt_layout_settings', 'printers', 'products', 'categories', 'terminals', 'branches', 'users']);
 
         $this->branchId = $this->makeBranch();
         $this->foodCat = $this->makeCategory(['name' => 'Food', 'slug' => 'food']);
@@ -82,6 +82,9 @@ class ComboModifierKotIntegrityMySqlTest extends MySqlTenantTestCase
             'modifiers' => json_encode([['name' => 'Extra Cheese', 'price_delta' => 50]]),
             'kitchen_note' => 'No onions',
         ]);
+        // ITEM-NOTE-1: the instruction prints where the branch's KOT layout switch is on.
+        DB::connection('tenant')->table('receipt_layout_settings')->updateOrInsert(['branch_id' => $this->branchId, 'document_type' => 'kot'],
+            ['paper_size' => '80mm', 'is_active' => 1, 'show_item_note' => 1, 'created_at' => now(), 'updated_at' => now()]);
 
         $jobs = app(PrintJobService::class)->queueKot(SalesOrder::findOrFail($saleId));
 
