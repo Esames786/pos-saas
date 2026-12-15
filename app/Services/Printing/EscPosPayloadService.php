@@ -85,8 +85,10 @@ class EscPosPayloadService
         $width = max((int) floor($baseWidth / max(1, $scale['w'])), 8);
         $lines = [];
 
-        foreach (preg_split('/\R/', $text) as $paragraph) {
-            $wrapped = wordwrap(trim($paragraph), $width, "\n", true);
+        // Not /\R/: without the u flag \R also takes the byte 0x85 as a line break, and 0x85 is the
+        // second byte of the Urdu letter م, so an Urdu customer name lost half a letter (15 Dec).
+        foreach (preg_split('/\r\n|[\n\x0B\x0C\r]/', $text) as $paragraph) {
+            $wrapped = $this->wrap(trim($paragraph), $width);
             foreach (explode("\n", $wrapped) as $line) {
                 $lines[] = $center ? $this->center($line, $width) : $line;
             }
@@ -119,6 +121,49 @@ class EscPosPayloadService
             . self::SIZE_NORMAL;
     }
 
+    /**
+     * wordwrap() that never cuts a letter in half.
+     *
+     * PHP's wordwrap() counts BYTES. An Urdu letter is two bytes, so a long Urdu word (a customer
+     * name from the website, a typed item instruction) could be cut in the middle of a letter. The
+     * slip was then no longer valid UTF-8, MySQL refused to store it (1366 on print_jobs.raw_payload)
+     * and the bill did not print. Plain ASCII goes straight to wordwrap(), so every English slip
+     * keeps its exact bytes. Anything else: while wordwrap() runs, each different non-ASCII letter
+     * stands in as one byte (0x80–0xFF), so it breaks and cuts at the same LETTER positions it uses
+     * for English; then the letters are put back. The break string must be ASCII ("\n" + spaces).
+     */
+    private function wrap(string $text, int $width, string $break = "\n"): string
+    {
+        if (! preg_match('/[\x80-\xFF]/', $text)) {
+            return wordwrap($text, $width, $break, true);
+        }
+        if (! mb_check_encoding($text, 'UTF-8')) {
+            $text = mb_scrub($text, 'UTF-8');
+        }
+
+        $to = [];
+        $back = [];
+        $packed = '';
+        foreach (mb_str_split($text, 1, 'UTF-8') as $char) {
+            if (strlen($char) === 1) {
+                $packed .= $char;
+                continue;
+            }
+            if (! isset($to[$char])) {
+                if (count($to) === 128) {
+                    // Over 128 different letters in one paragraph: cut by letters, never inside one.
+                    return implode($break, mb_str_split($text, max(1, $width), 'UTF-8'));
+                }
+                $byte = chr(0x80 + count($to));
+                $to[$char] = $byte;
+                $back[$byte] = $char;
+            }
+            $packed .= $to[$char];
+        }
+
+        return strtr(wordwrap($packed, $width, $break, true), $back);
+    }
+
     /** Characters a line holds at the given scale (42 at normal width, 21 at double, 14 at triple). */
     private function scaledWidth(array $scale): int
     {
@@ -138,7 +183,7 @@ class EscPosPayloadService
         $width = max($this->scaledWidth($scale) - mb_strlen($indent), 6);
 
         $body = '';
-        foreach (explode("\n", wordwrap(ltrim($text), $width, "\n", true)) as $l) {
+        foreach (explode("\n", $this->wrap(ltrim($text), $width)) as $l) {
             $body .= $indent . $l . "\n";
         }
 
@@ -522,7 +567,7 @@ class EscPosPayloadService
             $three($ind . 'Qty', $qty($sQ), $qty($rQ), $qty($nQ))
             . collect(['Sold' => $sQ, 'Ret' => $rQ, 'Net' => $nQ])
                 ->filter(fn ($v) => is_array($v) && QtyMix::isMixed($v['mix']))
-                ->map(fn ($v, $w) => wordwrap($ind . '  ' . $w . ' ' . QtyMix::words($v['mix'], $num), $cols, "\n" . $ind . '    ', true) . "\n")->implode('')
+                ->map(fn ($v, $w) => $this->wrap($ind . '  ' . $w . ' ' . QtyMix::words($v['mix'], $num), $cols, "\n" . $ind . '    ') . "\n")->implode('')
             . $three($ind . 'Amt', $money($sV), $money($rV), $money($nV));
 
         // A highlighted line: bold AND double-height (2x tall, width left at 1x so the
@@ -1514,7 +1559,7 @@ class EscPosPayloadService
         // $indent (an add-on row under its item) is kept on the name and on every wrapped line; the
         // name is trimmed, so a leading space passed in $name would be lost.
         $sep = $dividers ? ' | ' : ' ';
-        $lines = explode("\n", wordwrap(trim($name), max($nameW - strlen($indent), 6), "\n", true));
+        $lines = explode("\n", $this->wrap(trim($name), max($nameW - strlen($indent), 6)));
         $lines = array_map(fn ($l) => $indent . $l, $lines);
         $head = array_shift($lines);
 
@@ -1567,7 +1612,7 @@ class EscPosPayloadService
         $qtyW = min(3, max(1, $width - 6));
         $nameW = max($width - $qtyW - $sepLen, 6);
 
-        $lines = explode("\n", wordwrap(trim($name), $nameW, "\n", true));
+        $lines = explode("\n", $this->wrap(trim($name), $nameW));
         $head = array_shift($lines);
 
         $out = $this->mbStrPad($qty, $qtyW, ' ', STR_PAD_LEFT) . $sep . $head . "\n";
