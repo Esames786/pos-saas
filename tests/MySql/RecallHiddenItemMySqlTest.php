@@ -134,6 +134,26 @@ class RecallHiddenItemMySqlTest extends MySqlTenantTestCase
         $this->assertSame($sale['id'], $out['heldId']);
     }
 
+    /** ITEM-NOTE-1: a typed item instruction comes back with its line, and a noted line never folds into a plain one. */
+    public function test_a_typed_item_instruction_comes_back_on_its_own_line(): void
+    {
+        $page = $this->loadPos();
+        $saleId = $this->makeSale($this->branchId, ['sale_no' => 'HS-'.now()->format('YmdHis').'-'.random_int(100, 999),
+            'status' => 'held', 'order_type' => 'takeaway', 'subtotal' => 2500, 'grand_total' => 2500]);
+        $this->makeSaleLine($saleId, $this->pastaId, ['product_name' => 'Chicken Red Sauce Pasta (1 Person)', 'quantity' => 1,
+            'unit_price' => 1250, 'line_total' => 1250]);
+        $this->makeSaleLine($saleId, $this->pastaId, ['product_name' => 'Chicken Red Sauce Pasta (1 Person)', 'quantity' => 1,
+            'unit_price' => 1250, 'line_total' => 1250, 'kitchen_note' => 'Less spicy, no onion']);
+        $sale = collect($this->actingAs(User::on('tenant')->find($this->ownerId), 'tenant')
+            ->getJson('http://'.$this->host.'/api/pos/held-sales?branch_id='.$this->branchId)->assertOk()->json('sales'))->firstWhere('id', $saleId);
+
+        $out = $this->runRecall($page, $sale);
+
+        $this->assertSame([null, 'Less spicy, no onion'], array_column($out['cart'], 'kitchen_note'), 'the instruction is back on its own line');
+        $this->assertNotSame($out['cart'][0]['key'], $out['cart'][1]['key'], 'two lines, two keys: adding the plain item never lands on the noted one');
+        $this->assertLessThanOrEqual(120, strlen($out['cart'][1]['key']), 'the key fits the server\'s 120-character line key');
+    }
+
     /** An item switched off in Products: the bill is NOT opened half — the cart stays, a clear message shows. */
     public function test_a_bill_with_a_switched_off_item_is_never_opened_half(): void
     {
@@ -234,7 +254,7 @@ class RecallHiddenItemMySqlTest extends MySqlTenantTestCase
     {
         $html = $page['html'];
         $source = implode("\n", array_map(fn ($fn) => $this->extractFunction($html, $fn),
-            ['escapeHtml', 'productForHeldLine', 'heldBillMissingItems', 'showHeldBillNotOpened', 'recallHeldSale']));
+            ['escapeHtml', 'noteHash', 'noteKey', 'productForHeldLine', 'heldBillMissingItems', 'showHeldBillNotOpened', 'recallHeldSale']));
 
         $script = <<<'JS'
 var calls = { swal: [] };
@@ -264,7 +284,7 @@ JS;
             . implode("\n", $before) . "\n"
             . 'recallHeldSale(' . json_encode($sale) . ");\n"
             . 'console.log(JSON.stringify({ cart: cart.map(function (i) { return { name: i.name, product_id: i.product_id,'
-            . ' quantity: i.quantity, unit_price: i.unit_price }; }), heldId: _currentHeldSaleId,'
+            . ' quantity: i.quantity, unit_price: i.unit_price, key: i.key, kitchen_note: i.kitchen_note || null }; }), heldId: _currentHeldSaleId,'
             . ' swal: calls.swal.map(function (o) { return { titleText: o.titleText || "", html: o.html || "" }; }) }));' . "\n";
 
         $node = $this->nodeBinary();

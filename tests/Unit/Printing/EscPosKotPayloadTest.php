@@ -60,7 +60,9 @@ class EscPosKotPayloadTest extends TestCase
         // Piece units (PCS/EA) are suppressed — the number alone is the count.
         $this->assertStringContainsString('2 BURGER PATTY', $output);
         $this->assertStringNotContainsString('PCS', $output);
-        $this->assertStringContainsString('NOTE: Cancel from combo', $output);
+        // ITEM-NOTE-1 (15 Dec 2026): an item instruction prints only where the KOT layout's "Item instruction" switch is on.
+        // No layout row here = OFF; the ON case (normal, cancel and reminder tickets) is proved in ItemNotePrintMySqlTest.
+        $this->assertStringNotContainsString('Cancel from combo', $output);
     }
 
     /** SLIP-END-LINES-1: the KOT ends with its last line and then the cut — no blank lines (and the cut is there). */

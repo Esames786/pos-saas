@@ -108,10 +108,10 @@
         @foreach($lines->where('parent_line_id', $line['line_id'] ?? null) as $component)
             <div class="child">- {{ strtoupper($component['product_name'] ?? 'Item') }} x{{ $qty($component['quantity'] ?? 0) }}</div>
             @foreach($component['modifiers'] ?? [] as $modifier)<div class="modifier">&nbsp;&nbsp;+ {{ $modifier['name'] ?? '' }}</div>@endforeach
-            @if(!empty($component['kitchen_note']))<div class="note">&nbsp;&nbsp;NOTE: {{ $component['kitchen_note'] }}</div>@endif
+            @if(!empty($component['kitchen_note']) && (($layout ?? null)?->show_item_note ?? null) === true)<div class="note">&nbsp;&nbsp;NOTE: {{ $component['kitchen_note'] }}</div>@endif
         @endforeach
         @foreach($line['modifiers'] ?? [] as $modifier)<div class="modifier">+ {{ $modifier['name'] ?? '' }}</div>@endforeach
-        @if(!empty($line['kitchen_note']))<div class="note">NOTE: {{ $line['kitchen_note'] }}</div>@endif
+        @if(!empty($line['kitchen_note']) && (($layout ?? null)?->show_item_note ?? null) === true)<div class="note">NOTE: {{ $line['kitchen_note'] }}</div>@endif
         </div>
     @empty
         <div class="line">NO REMAINING ITEMS</div>

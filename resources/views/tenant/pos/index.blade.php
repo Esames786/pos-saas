@@ -2677,6 +2677,7 @@
             'product_name'       => $l->product_name,
             'unit_code'          => $l->unit_code,
             'modifiers'          => $l->modifiers ?? [],
+            'kitchen_note'       => $l->kitchen_note,   // ITEM-NOTE-1
             'pack_unit_id'       => $l->pack_unit_id ? (int) $l->pack_unit_id : null,
             'inventory_batch_id' => $l->inventory_batch_id ? (int) $l->inventory_batch_id : null,
         ])->values()->toArray(),
@@ -2740,6 +2741,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const branchCancellationModes = @json($branches->mapWithKeys(fn ($branch) => [(string) $branch->id => $branch->held_kot_cancellation_approval_mode ?? 'manager_required']));
     const branchLineCancellationModes = @json($branches->mapWithKeys(fn ($branch) => [(string) $branch->id => $branch->held_kot_line_cancellation_approval_mode ?: ($branch->held_kot_cancellation_approval_mode ?? 'manager_required')]));
     const branchManualDiscountModes = @json($branches->mapWithKeys(fn ($branch) => [(string) $branch->id => $branch->manual_discount_approval_mode ?? 'manager_required']));
+    // ITEM-NOTE-1: per branch — is "Item instruction" on in that branch's KOT layout? Off = no Instruction button.
+    const itemNoteBranches = @json($branches->mapWithKeys(fn ($branch) => [(string) $branch->id => \App\Models\Tenant\ReceiptLayoutSetting::itemNoteOn((int) $branch->id)]));
 
     // buttonIsBusy / setButtonBusy are declared at script top level (above) so BOTH script
     // blocks can reach them — see the note there before moving them.
@@ -3316,6 +3319,44 @@ document.addEventListener('DOMContentLoaded', function () {
             + (packUnitId ? ':p' + packUnitId : '');
     }
 
+    // ITEM-NOTE-1: a line with a typed instruction is its own cart line — "2 Biryani" and
+    // "1 Biryani · less spicy" never fold together. The key carries a short hash of the note,
+    // never the note itself, so it stays inside the server's 120-character line key.
+    function noteHash(note) {
+        var h = 5381;
+        for (var i = 0; i < note.length; i++) { h = ((h << 5) + h + note.charCodeAt(i)) | 0; }
+        return (h >>> 0).toString(36);
+    }
+    function noteKey(key, note) { return note ? key + ':n' + noteHash(note) : key; }
+    function cleanItemNote(value) { return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 190); }
+    function itemNoteOnHere() { return !!itemNoteBranches[String(selectedBranchId())]; }
+    var _addNote = null;   // the instruction a line keeps when "Edit options" takes it out and adds it back
+
+    function openItemNote(item) {
+        if (!window.Swal) return;
+        Swal.fire({
+            title: 'Instruction for the kitchen',
+            text: item.name + (item.variant_name ? ' (' + item.variant_name + ')' : ''),
+            input: 'text',
+            inputValue: item.kitchen_note || '',
+            inputPlaceholder: 'e.g. less spicy, no onion',
+            inputAttributes: { maxlength: 190, autocomplete: 'off' },
+            showCancelButton: true,
+            showDenyButton: !!item.kitchen_note,
+            confirmButtonText: 'Save',
+            denyButtonText: 'Remove',
+            cancelButtonText: 'Cancel',
+        }).then(function (res) {
+            if (res.isDismissed || cart.indexOf(item) === -1) return;
+            var note = res.isDenied ? '' : cleanItemNote(res.value);
+            var base = item.kitchen_note ? String(item.key).replace(/:n[0-9a-z]+$/, '') : String(item.key);
+            item.kitchen_note = note || null;
+            item.key = noteKey(base, item.kitchen_note);
+            if (item.client_line_key) item.client_line_key = item.key;
+            renderCart();
+        });
+    }
+
     function availableQty(product, variant) {
         const branchId = selectedBranchId();
         if (product.is_stock_tracked) {
@@ -3732,10 +3773,11 @@ document.addEventListener('DOMContentLoaded', function () {
             // Editing an existing line: drop it, then re-add with the new modifiers.
             // addToCart re-keys by modifier signature and re-folds the price delta.
             var idx = cart.findIndex(function (row) { return row.key === _modifierModalEditKey; });
-            if (idx !== -1) cart.splice(idx, 1);
+            if (idx !== -1) { _addNote = cart[idx].kitchen_note || null; cart.splice(idx, 1); }   // ITEM-NOTE-1: the instruction stays
             _modifierModalEditKey = null;
         }
         addToCart(_modifierModalProduct, _modifierModalVariant, _modifierModalQty, modifiers);
+        _addNote = null;
     });
 
     function updateComboComponents(parentKey) {
@@ -3860,7 +3902,8 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         ensureSaleUuid();  // SALE-IDEMPOTENCY-1: a logical sale begins at first item
         var modifiers = normalizeModifiers(selectedModifiers || []);
-        var key       = cartKey(product, variant, modifiers);
+        var keepNote  = _addNote; _addNote = null;   // ITEM-NOTE-1
+        var key       = noteKey(cartKey(product, variant, modifiers), keepNote);
         var existing  = cart.find(function (item) { return item.key === key; });
         var stockQty  = availableQty(product, variant);
         var measurable = isMeasurableProduct(product);
@@ -3917,6 +3960,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 unit_price:         price,
                 base_unit_price:    productPrice(product, variant),
                 modifiers:          modifiers,
+                kitchen_note:       keepNote || null,   // ITEM-NOTE-1
                 discount_amount:    0,
                 tax_amount:         lineTax(product, addQty, price, 0),
                 product:            product,
@@ -4096,6 +4140,16 @@ document.addEventListener('DOMContentLoaded', function () {
                 var deltaText = delta === 0 ? '' : ' <span>(' + (delta > 0 ? '+' : '') + money(delta) + ')</span>';
                 return '<div class="small text-muted ps-2">+ ' + escapeHtml(modifier.name) + deltaText + '</div>';
             }).join('');
+            // ITEM-NOTE-1: the typed instruction under the options, as the kitchen will read it. The button
+            // shows only where the switch is on, on a plain item the kitchen has not had yet.
+            var noteHtml = item.kitchen_note
+                ? '<div class="small text-danger ps-2" data-item-note-text><i class="ti ti-message-2 me-1"></i>' + escapeHtml(item.kitchen_note) + '</div>'
+                : '';
+            var canNote = itemNoteOnHere() && (item.line_kind || 'standard') === 'standard'
+                && !item.kot_sent && Number(item.kot_sent_quantity || 0) === 0;
+            var noteBtnHtml = canNote
+                ? '<button type="button" class="btn btn-sm ' + (item.kitchen_note ? 'btn-warning' : 'btn-outline-secondary') + '" data-item-note="' + index + '" title="Instruction for the kitchen"><i class="ti ti-message-2"></i></button>'
+                : '';
             // COMBO-CART-NAME-ONLY: a deal shows its NAME only in the cart — the component
             // breakdown is not listed here (it still drives the KOT). Keeps the cart clean.
             var componentHtml = '';
@@ -4122,9 +4176,10 @@ document.addEventListener('DOMContentLoaded', function () {
                         (item.entered_unit_code ? '<div class="small text-primary" data-entered>' + escapeHtml(String(Number(item.entered_quantity)) + ' ' + (item.entered_label || enteredLabel(item.product, item.entered_unit_code))) + '</div>' : '') +
                         '<div class="small text-muted">' + escapeHtml(item.variant_name || 'Default') + ' &middot; ' + money(item.unit_price) + (lineUnitLabel(item) ? ' / ' + escapeHtml(lineUnitLabel(item)) : '') + '</div>' +
                         modifierHtml +
+                        noteHtml +
                         componentHtml +
                     '</div>' +
-                    '<div class="d-flex gap-1">' + editBtnHtml + removeBtnHtml +
+                    '<div class="d-flex gap-1">' + noteBtnHtml + editBtnHtml + removeBtnHtml +
                     '</div>' +
                 '</div>' +
                 '<div class="d-flex align-items-center justify-content-between gap-2">' +
@@ -4204,6 +4259,12 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (!item || !item.product) return;
                 var preselected = normalizeModifiers(item.modifiers).map(function (m) { return Number(m.modifier_id); });
                 openModifierModal(item.product, item.variant, item.quantity, preselected, item.key);
+            });
+        });
+        cartItemsEl.querySelectorAll('[data-item-note]').forEach(function (btn) {   // ITEM-NOTE-1
+            btn.addEventListener('click', function () {
+                var item = cart[Number(btn.dataset.itemNote)];
+                if (item) openItemNote(item);
             });
         });
         cartItemsEl.querySelectorAll('[data-remove]').forEach(function (btn) {
@@ -5571,6 +5632,7 @@ document.addEventListener('DOMContentLoaded', function () {
             // counter posts exactly what it posted before.
             if (item.pack_unit_id) fields.pack_unit_id = item.pack_unit_id;
             if (item.inventory_batch_id) fields.inventory_batch_id = item.inventory_batch_id;
+            if (item.kitchen_note) fields.kitchen_note = item.kitchen_note;   // ITEM-NOTE-1
             // UNITS-PACKS F2: typed in another unit ("250 g"); the server works the quantity out again from this.
             if (item.entered_unit_code && item.entered_quantity) { fields.entered_quantity = item.entered_quantity; fields.entered_unit_code = item.entered_unit_code; }
             Object.keys(fields).forEach(function (field) {
@@ -7001,7 +7063,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const lineKind = line.line_kind || 'standard';
             const key = (lineKind === 'combo_header' || lineKind === 'component')
                 ? 'held-line:' + line.id
-                : cartKey(product, variant, modifiers, (medicalCounter || counterPacks) ? line.pack_unit_id : null);
+                : noteKey(cartKey(product, variant, modifiers, (medicalCounter || counterPacks) ? line.pack_unit_id : null), line.kitchen_note || null);
             const parentKey = line.parent_sales_order_line_id ? recalledLineKeys[line.parent_sales_order_line_id] : '';
             // Honour the STORED price exactly — combo components are 0, and a falsy-OR
             // would wrongly re-price them to full catalog price (inflating the total).
@@ -7034,6 +7096,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 unit_price:         unitPrice,
                 base_unit_price:    Math.max(unitPrice - modifierPriceDelta(modifiers), 0),
                 modifiers:          modifiers,
+                kitchen_note:       line.kitchen_note || null,   // ITEM-NOTE-1
                 discount_amount:    Number(line.discount_amount || 0),
                 tax_amount:         Number(line.tax_amount || 0),
                 product:            lineProduct,
@@ -7778,6 +7841,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     line_kind:       it.line_kind || 'standard',
                     variant_name:    it.variant_name || null,
                     modifiers:       normalizeModifiers(it.modifiers || []),
+                    kitchen_note:    it.kitchen_note || null,   // ITEM-NOTE-1
                     entered_quantity:  it.entered_unit_code ? it.entered_quantity : null,
                     entered_unit_code: it.entered_unit_code || null,
                 }, medicalCounter ? medPreviewFields(it) : {});
@@ -8772,7 +8836,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const lineKind = line.line_kind || 'standard';
             const key = (lineKind === 'combo_header' || lineKind === 'component')
                 ? 'held-line:' + line.id
-                : cartKey(product, variant, modifiers, (medicalCounter || counterPacks) ? line.pack_unit_id : null);
+                : noteKey(cartKey(product, variant, modifiers, (medicalCounter || counterPacks) ? line.pack_unit_id : null), line.kitchen_note || null);
             const parentKey = line.parent_sales_order_line_id ? preloadedLineKeys[line.parent_sales_order_line_id] : '';
             // Honour the STORED price exactly (combo components are 0; a falsy-OR re-prices them).
             const unitPrice = (line.unit_price !== undefined && line.unit_price !== null)
@@ -8806,6 +8870,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 unit_price:         unitPrice,
                 base_unit_price:    Math.max(unitPrice - modifierPriceDelta(modifiers), 0),
                 modifiers:          modifiers,
+                kitchen_note:       line.kitchen_note || null,   // ITEM-NOTE-1
                 discount_amount:    Number(line.discount_amount || 0),
                 tax_amount:         Number(line.tax_amount || 0),
                 product:            lineProduct,

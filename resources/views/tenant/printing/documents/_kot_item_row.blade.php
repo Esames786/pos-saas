@@ -43,7 +43,8 @@
                 <br><small>+ {{ $modifier['name'] }}</small>
             @endif
         @endforeach
-        @if($line->kitchen_note)
+        {{-- ITEM-NOTE-1: the typed instruction only where the KOT layout switch is on (strict: no row / NULL = none). --}}
+        @if($line->kitchen_note && (($layout ?? null)?->show_item_note ?? null) === true)
             <br><small>⚑ {{ $line->kitchen_note }}</small>
         @endif
     </td>

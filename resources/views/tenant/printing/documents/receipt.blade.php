@@ -254,7 +254,8 @@
                 @foreach($addonParts['labels'] as $modifier)
                     <br><small>&nbsp;+ {{ $modifier['name'] }}@if((float) ($modifier['price_delta'] ?? 0) !== 0.0) ({{ (float) $modifier['price_delta'] > 0 ? '+' : '' }}{{ number_format((float) $modifier['price_delta'], 2) }})@endif</small>
                 @endforeach
-                @if($line->kitchen_note)
+                {{-- ITEM-NOTE-1: the typed instruction under the item's choices, only where the bill layout switch is on. --}}
+                @if($line->kitchen_note && (($layout ?? null)?->show_item_note ?? null) === true)
                     <br><small>&nbsp;* {{ $line->kitchen_note }}</small>
                 @endif
                 {{-- COMBO-RECEIPT-NAME-ONLY: a deal shows its NAME only on the receipt / bill preview;

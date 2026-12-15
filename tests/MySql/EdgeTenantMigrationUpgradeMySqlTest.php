@@ -666,6 +666,18 @@ class EdgeTenantMigrationUpgradeMySqlTest extends MySqlTenantTestCase
             });
     }
 
+    /** ITEM-NOTE-1 (15 Dec 2026): the layout switch for the typed item instruction — carried, OFF. */
+    public function test_item_note_toggle_upgrades_an_older_appliance(): void
+    {
+        $this->proveUpgrade('2026_12_15_000001_add_item_note_toggle', EdgeTenantMigrationManifest::EDGE_SCHEMA_SAFE,
+            fn () => $this->dropColumns('receipt_layout_settings', ['show_item_note']),
+            function ($conn, $schema) {
+                $this->assertTrue($schema->hasColumn('receipt_layout_settings', 'show_item_note'), 'show_item_note carried');
+                $this->assertSame('0', (string) $conn->selectOne("SELECT column_default AS d FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'receipt_layout_settings' AND column_name = 'show_item_note'")->d, 'OFF unless a branch switches it on');
+                $this->assertSame(0, (int) $conn->table('receipt_layout_settings')->where('show_item_note', true)->count(), 'the upgrade switches nothing on');
+            });
+    }
+
     /** PURCHASE-EDIT-1 (1/3) + SUPPLIER-LEDGER-DAILY-1 (canonical f0019787 / 0d07db90): entry_date + its index, carried. */
     public function test_supplier_ledger_entry_date_upgrades_an_older_appliance(): void
     {

@@ -60,6 +60,7 @@ class ReceiptLayoutController extends Controller
             'show_deal_as_heading'   => ['nullable', 'boolean'],
             'show_cancel_cross'      => ['nullable', 'boolean'],
             'show_day_no'            => ['nullable', 'boolean'],
+            'show_item_note'         => ['nullable', 'boolean'],
             'header_text'            => ['nullable', 'string', 'max:500'],
             'footer_text'            => ['nullable', 'string', 'max:500'],
             'font_size'              => ['required', 'integer', 'min:8', 'max:24'],
@@ -88,7 +89,7 @@ class ReceiptLayoutController extends Controller
             $updateData['logo_path'] = $logoPath;
         }
 
-        // RECEIPT-CUSTOMER-SIZE-1 / KOT-CANCEL-CROSS-1 / ORDER-DAY-NO-1 — a blank size box or an unticked newer switch is
+        // RECEIPT-CUSTOMER-SIZE-1 / KOT-CANCEL-CROSS-1 / ORDER-DAY-NO-1 / ITEM-NOTE-1 — a blank size box or an unticked newer switch is
         // written only when it clears a saved value. Every save posts the boxes of the OTHER documents
         // blank (and the switches unticked), so without this each save would name the newer columns —
         // and a save in the deploy's pull → migrate second would fail outright. An unset key leaves the
@@ -96,7 +97,7 @@ class ReceiptLayoutController extends Controller
         // (Blank arrives as null through the web middleware, as '' when the controller is called directly.)
         $saved = null;
         $savedRead = false;
-        foreach (['customer_font_size', 'order_type_font_size', 'table_font_size', 'show_cancel_cross', 'show_day_no'] as $column) {
+        foreach (['customer_font_size', 'order_type_font_size', 'table_font_size', 'show_cancel_cross', 'show_day_no', 'show_item_note'] as $column) {
             if (! array_key_exists($column, $updateData) || ! in_array($updateData[$column], [null, '', false], true)) {
                 continue;
             }
@@ -108,7 +109,7 @@ class ReceiptLayoutController extends Controller
             if (empty($saved?->{$column})) {
                 unset($updateData[$column]);
             } else {
-                $updateData[$column] = in_array($column, ['show_cancel_cross', 'show_day_no'], true) ? false : null;
+                $updateData[$column] = in_array($column, ['show_cancel_cross', 'show_day_no', 'show_item_note'], true) ? false : null;
             }
         }
 
@@ -217,6 +218,16 @@ class ReceiptLayoutController extends Controller
         // shows a sample one (in memory only, never saved), or ticking it would change nothing on screen.
         if (($layout->show_day_no ?? false) && blank($salesOrder->day_no ?? null)) {
             $salesOrder->day_no = (\App\Services\Sales\OrderDayNumberService::PREFIXES[(string) ($salesOrder->order_type ?? '')] ?? 'DI') . '-129';
+        }
+
+        // ITEM-NOTE-1: an order with no typed instruction shows a sample one on its first item when the switch is on
+        // (in memory only, never saved), or ticking it would change nothing on screen.
+        if (($layout->show_item_note ?? false) === true
+            && ! collect($salesOrder->lines ?? [])->contains(fn ($l) => filled($l->kitchen_note ?? null))) {
+            $first = collect($salesOrder->lines ?? [])->first(fn ($l) => ($l->line_kind ?? 'standard') === 'standard');
+            if ($first) {
+                $first->kitchen_note = 'Less spicy, no onion (sample)';
+            }
         }
 
         $view = match ($base->document_type) {
