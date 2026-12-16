@@ -628,10 +628,10 @@ class EdgeTenantMigrationUpgradeMySqlTest extends MySqlTenantTestCase
             fn ($conn, $schema) => $this->assertTrue($schema->hasColumn('receipt_layout_settings', 'customer_font_size')));
     }
 
-    /** KOT-CANCEL-CROSS-1 (28 Nov 2026): carried by the appliance, not yet replicated by the bootstrap. */
+    /** KOT-CANCEL-CROSS-1 (28 Nov 2026): carried by the appliance; replicated by the bootstrap since EDGE-COPY-BRANCH-SETTINGS-1 (15 Dec 2026). */
     public function test_kot_cancel_cross_and_line_sizes_upgrade_an_older_appliance(): void
     {
-        $this->proveUpgrade('2026_11_28_000001_add_kot_cancel_cross_and_line_sizes', EdgeTenantMigrationManifest::EDGE_SCHEMA_SAFE,
+        $this->proveUpgrade('2026_11_28_000001_add_kot_cancel_cross_and_line_sizes', EdgeTenantMigrationManifest::EDGE_REQUIRED,
             fn () => $this->dropColumns('receipt_layout_settings', ['show_cancel_cross', 'order_type_font_size', 'table_font_size']),
             function ($conn, $schema) {
                 foreach (['show_cancel_cross', 'order_type_font_size', 'table_font_size'] as $column) {
