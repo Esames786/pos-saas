@@ -267,7 +267,7 @@ class CateringKitchenSheetPreviewMySqlTest extends MySqlTenantTestCase
 
         $html = $this->previewThroughTheController();
 
-        $this->assertStringContainsString('<div class="addr">Candle Banquet, Johar</div>', $html);
+        $this->assertStringContainsString('<div class="addr">CANDLE BANQUET, JOHAR</div>', $html);
         $this->assertStringNotContainsString('<div class="venue">', $html);
     }
 
@@ -278,7 +278,7 @@ class CateringKitchenSheetPreviewMySqlTest extends MySqlTenantTestCase
 
         $html = $this->previewThroughTheController();
 
-        $this->assertSame(1, substr_count($html, 'Garden Hall'), 'ek hi jagah parche par do baar chhap rahi hai');
+        $this->assertSame(1, substr_count($html, 'GARDEN HALL'), 'ek hi jagah parche par do baar chhap rahi hai');
         $this->assertSame(1, substr_count($html, '<div class="venue">') + substr_count($html, '<div class="addr">'),
             'barabar text par paer me sirf EK satar');
     }
@@ -290,8 +290,8 @@ class CateringKitchenSheetPreviewMySqlTest extends MySqlTenantTestCase
 
         $html = $this->previewThroughTheController();
 
-        $venueAt = strpos($html, '<div class="venue">Sakhi Hasan Lawn</div>');
-        $addrAt = strpos($html, '<div class="addr">House 12, North Nazimabad</div>');
+        $venueAt = strpos($html, '<div class="venue">SAKHI HASAN LAWN</div>');
+        $addrAt = strpos($html, '<div class="addr">HOUSE 12, NORTH NAZIMABAD</div>');
         $this->assertNotFalse($venueAt, 'venue ka naam paer par nahi');
         $this->assertNotFalse($addrAt, 'pata paer par nahi — driver ko chahiye');
         $this->assertLessThan($addrAt, $venueAt, 'pehle naam, phir pata');
@@ -307,8 +307,8 @@ class CateringKitchenSheetPreviewMySqlTest extends MySqlTenantTestCase
 
         $html = $this->previewThroughTheController();
 
-        $this->assertSame(1, substr_count($html, 'Universal Banquet'), 'naam do baar chhap raha hai');
-        $this->assertStringContainsString('<div class="addr">Universal Banquet (Zaver), 4K Chorangi k baad</div>', $html);
+        $this->assertSame(1, substr_count($html, 'UNIVERSAL BANQUET'), 'naam do baar chhap raha hai');
+        $this->assertStringContainsString('<div class="addr">UNIVERSAL BANQUET (ZAVER), 4K CHORANGI K BAAD</div>', $html);
         $this->assertStringNotContainsString('<div class="venue">', $html);
     }
 
@@ -336,7 +336,7 @@ class CateringKitchenSheetPreviewMySqlTest extends MySqlTenantTestCase
 
         $html = $this->previewThroughTheController();
 
-        $this->assertStringContainsString('<div class="addr">Candle Banquet, Johar</div>', $html);
+        $this->assertStringContainsString('<div class="addr">CANDLE BANQUET, JOHAR</div>', $html);
         $this->assertStringNotContainsString('<div class="venue">', $html);
     }
 
@@ -358,10 +358,51 @@ class CateringKitchenSheetPreviewMySqlTest extends MySqlTenantTestCase
         $released = app(\App\Http\Controllers\Tenant\Catering\CateringDocumentController::class)
             ->kitchenSheet(\Illuminate\Http\Request::create('/catering/documents/kitchen-sheet/'.$release->id, 'GET', ['lang' => 'en']), $release)
             ->render();
-        $this->assertSame(1, substr_count($released, 'Garden Hall'), 'release ka parcha');
+        $this->assertSame(1, substr_count($released, 'GARDEN HALL'), 'release ka parcha');
 
         $bulk = $this->bulkHtml([$this->event->id]);
-        $this->assertSame(1, substr_count($bulk, 'Garden Hall'), 'bulk print');
+        $this->assertSame(1, substr_count($bulk, 'GARDEN HALL'), 'bulk print');
+    }
+
+    /**
+     * KITCHEN-SHEET-ADDRESS-CAPS-1 (20 Dec) — owner: "address in kitchen sheet
+     * should always be in capital letter" … "single or bulk".
+     *
+     * Operator chhoti likhai me likhe, tab bhi paer ki jagah wali satar (venue
+     * + pata) har raaste par BARE haroof me: preview (English + Urdu parcha),
+     * asli release ka parcha, aur bulk. Booking me jo likha hai wo nahi badalta.
+     */
+    public function test_the_place_line_prints_in_capitals_on_single_and_bulk_sheets(): void
+    {
+        $this->event->forceFill(['venue' => 'sakhi hasan lawn', 'customer_address' => 'house 12, north nazimabad'])->save();
+        $venue = '<div class="venue">SAKHI HASAN LAWN</div>';
+        $addr = '<div class="addr">HOUSE 12, NORTH NAZIMABAD</div>';
+
+        $controller = app(\App\Http\Controllers\Tenant\Catering\CateringDocumentController::class);
+        $sheets = ['preview en' => $this->previewThroughTheController()];
+        $sheets['preview ur'] = $controller->kitchenSheetPreview(
+            \Illuminate\Http\Request::create('/catering/documents/kitchen-sheet-preview/'.$this->event->id, 'GET', ['lang' => 'ur']),
+            $this->event,
+        )->render();
+
+        $estimates = app(CateringEstimateService::class);
+        $estimates->markSent($this->event->currentEstimate);
+        $estimates->markAccepted($this->event->currentEstimate->refresh());
+        $estimates->confirmEvent($this->event->refresh());
+        $release = $this->service()->release($this->event->refresh());
+        $sheets['released'] = $controller
+            ->kitchenSheet(\Illuminate\Http\Request::create('/catering/documents/kitchen-sheet/'.$release->id, 'GET', ['lang' => 'en']), $release)
+            ->render();
+        $sheets['bulk'] = $this->bulkHtml([$this->event->id]);
+
+        foreach ($sheets as $which => $html) {
+            $this->assertStringContainsString($venue, $html, "{$which}: venue bare haroof me nahi");
+            $this->assertStringContainsString($addr, $html, "{$which}: pata bare haroof me nahi");
+            $this->assertStringNotContainsString('north nazimabad', $html, "{$which}: chhoti likhai abhi bhi chhap rahi hai");
+        }
+
+        $this->assertSame('house 12, north nazimabad', $this->event->refresh()->customer_address,
+            'booking me likha hua pata nahi badalna chahiye — sirf chhapai bare haroof me');
     }
 
     /**

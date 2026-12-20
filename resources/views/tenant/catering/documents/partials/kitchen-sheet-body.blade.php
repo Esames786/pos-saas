@@ -376,6 +376,15 @@
                 $footAddress = '';
             }
         }
+        // KITCHEN-SHEET-ADDRESS-CAPS-1 (20 Dec) — owner: "address in kitchen
+        // sheet should always be in capital letter", single aur bulk dono.
+        // Paer ki jagah wali satar (venue + pata) HAMESHA bare haroof me — chahe
+        // operator ne chhoti likhai me likha ho. Sirf chhapai: booking me jo
+        // likha hai wahi rehta hai. Dohrao wala qaida upar chhoti likhai par
+        // pehle chal chuka, is liye wo nahi badalta. Urdu haroof par mb_strtoupper
+        // ka koi asar nahi.
+        $footVenue = mb_strtoupper($footVenue, 'UTF-8');
+        $footAddress = mb_strtoupper($footAddress, 'UTF-8');
     @endphp
     <div class="foot-r">
         @if($footVenue !== '')
