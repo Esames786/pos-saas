@@ -119,8 +119,8 @@ class CateringKitchenSheetFitTenMySqlTest extends MySqlTenantTestCase
         }
         $this->assertSame(10, substr_count($html, '☐'), 'har khane ka apna checkbox');
         $this->assertStringContainsString('9:00 PM', $html, 'paer ka waqt');
-        $this->assertStringContainsString('Sample Hall', $html, 'paer ka venue');
-        $this->assertStringContainsString('Block 10, Sample Road', $html, 'paer ka pata');
+        $this->assertStringContainsString('SAMPLE HALL', $html, 'paer ka venue (bare haroof, ADDRESS-CAPS-1)');
+        $this->assertStringContainsString('BLOCK 10, SAMPLE ROAD', $html, 'paer ka pata (bare haroof, ADDRESS-CAPS-1)');
         $this->assertStringContainsString('Summai', $html, 'hidayat tang khaane me bhi chhapti hai');
     }
 
