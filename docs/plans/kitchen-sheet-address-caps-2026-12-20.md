@@ -31,3 +31,12 @@
 
 ## Wapsi
 `kitchen-sheet-body.blade.php` se do `mb_strtoupper` lines hata do. Koi data nahi badalta.
+
+## Deploy — 20 Dec 2026 ~15:55 PKT (malik: "kardo deploy")
+- Merge `42929b7a` (feature `f1c04229` + map `5b585511`) on production `be7db4f2`; pushed, origin == HEAD;
+  `bash deploy.sh` exit 0; prod HEAD `42929b7a`.
+- Before/after: PERMISSIONS OK (14 snapshots, lost 0, gained 0); smoke SAME 13/13 (tb_diff 0, neg 0, dept 0);
+  log ERROR 22 → 22 (newest 08:15 UTC, before the deploy: KK `jobs` table on the tenant connection — not this work);
+  kashifkitchen/khatribiryani login + bingoopos.com 200.
+- Live render (real controllers, KK release #34, EV-20261219-1102, venue typed "abrar masjid"): single (Urdu) and
+  bulk both print `ABRAR MASJID` / `IBRAR MASJID`; comment leak 0.
