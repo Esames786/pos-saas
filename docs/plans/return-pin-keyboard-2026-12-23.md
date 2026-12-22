@@ -41,3 +41,13 @@ No migration, no route, no permission, no switch.
   MedicalCounterMySqlTest 11/11, EdgeCashierReturnParityHttpMySqlTest 4/4, EdgeCashierReturnHttpMySqlTest 4/4,
   EdgeSharedPosViewMySqlTest 8/8, EdgeSharedPosRegressionGateMySqlTest 7/7, SharedSecondaryScreensTest 5/5,
   CancellationPolicyRegressionTest 2/2.
+
+## Deployment record (23 Dec 2026, ~00:51 PKT)
+
+- Merge `044861f4` (fix `d3b1b3b8`, system map `b4a2072e`) pushed; origin == HEAD before deploy.
+- `bash deploy.sh`: exit 0, nothing to migrate, tenants ok=13 skipped=0, caches rebuilt, PHP-FPM reloaded.
+- Permissions before/after: no role lost anything, no user lost a role.
+- Smoke 13/13: tb_diff=0, neg_on_disallowed=0, department_negative=0 (before and after).
+- Log errors today: 28 → 28.
+- Live compiled view of the return screen: `attrs: 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"'`.
+- Next real proof: the first return approved from a phone at the shop that asked (its branch needs a manager for returns).
