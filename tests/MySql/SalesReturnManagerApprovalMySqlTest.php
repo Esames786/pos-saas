@@ -343,6 +343,39 @@ class SalesReturnManagerApprovalMySqlTest extends MySqlTenantTestCase
     }
 
     /**
+     * RETURN-PIN-KEYBOARD-1 (23 Dec 2026): a shop set a manager PIN with letters, and on a phone the return screen's PIN
+     * box opened only a number pad (inputmode="numeric") — the return could not be approved from a phone. Both return
+     * prompts (with a bill, and without a bill) must leave the phone's full keyboard on and must not capitalise.
+     */
+    public function test_both_return_pin_boxes_open_a_full_keyboard_on_a_phone(): void
+    {
+        $this->setMode(Branch::SALES_RETURN_MANAGER_REQUIRED);
+        $c = DB::connection('tenant');
+        $c->table('permissions')->updateOrInsert(['name' => 'tenant.sales-returns.create', 'guard_name' => 'tenant'], ['created_at' => now(), 'updated_at' => now()]);
+        $c->table('role_has_permissions')->updateOrInsert([
+            'permission_id' => $c->table('permissions')->where('name', 'tenant.sales-returns.create')->where('guard_name', 'tenant')->value('id'),
+            'role_id' => $c->table('roles')->where('name', 'RetCashier')->where('guard_name', 'tenant')->value('id'),
+        ], []);
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        DB::connection('master')->table('tenants')->where('id', $this->tenantId)->update(['features' => json_encode(['return_no_bill' => true])]);
+        $cashier = User::on('tenant')->find($this->cashierId);
+
+        // With a bill: the shared prompt gets RETURN_PIN_FIELD's attributes.
+        $html = $this->actingAs($cashier, 'tenant')->get('http://' . $this->host . '/sales-returns/create?sales_order_id=' . $this->saleId)->assertOk()->getContent();
+        $this->assertStringContainsString('function askManagerPin(', $html, 'the branch needs a manager, so the PIN prompt ships');
+        $this->assertSame(1, preg_match("/var RETURN_PIN_FIELD = \\{ id: 'return-manager-pin'[^\\n]*\\};/", $html, $m), 'the PIN field definition renders');
+        $this->assertStringNotContainsString('inputmode', $m[0], 'no number-only keyboard: a PIN may hold letters');
+        $this->assertStringContainsString('autocapitalize="off"', $m[0]);
+
+        // Without a bill: its own PIN box.
+        $html = $this->actingAs($cashier, 'tenant')->get('http://' . $this->host . '/sales-returns/create?mode=no_bill')->assertOk()->getContent();
+        $this->assertSame(1, preg_match('/<input id="nb-pin"[^>]*>/', $html, $m), 'the no-bill PIN box renders');
+        $this->assertStringNotContainsString('inputmode', $m[0], 'no number-only keyboard: a PIN may hold letters');
+        $this->assertStringContainsString('type="password"', $m[0]);
+        $this->assertStringContainsString('autocapitalize="off"', $m[0]);
+    }
+
+    /**
      * MANAGER-PIN-SHARED-1 (22 Nov 2026), through the screen's own path: the person doing the return and a manager share
      * ONE PIN, and the requester's PIN row comes first. The return screen asks /api/manager-approvals/verify; that used
      * to answer "You cannot approve your own request" and the return could not be posted. Now the other holder approves

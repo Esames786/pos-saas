@@ -62,7 +62,8 @@ class SharedSecondaryScreensTest extends TestCase
         $src = (string) file_get_contents(resource_path('views/tenant/sales-returns/create.blade.php'));
         $this->assertStringContainsString("POS.managerCredentialFieldsHtml(RETURN_PIN_FIELD)", $src);
         $this->assertStringContainsString("POS.managerCredentialFromPrompt(RETURN_PIN_FIELD)", $src);
-        $this->assertStringContainsString("{ id: 'return-manager-pin', placeholder: 'Manager PIN', attrs: 'inputmode=\"numeric\" autocomplete=\"off\"' }", $src);
+        // RETURN-PIN-KEYBOARD-1: no number-only keyboard (a PIN may hold letters), no capital first letter on a phone.
+        $this->assertStringContainsString("{ id: 'return-manager-pin', placeholder: 'Manager PIN', attrs: 'autocomplete=\"off\" autocapitalize=\"off\" autocorrect=\"off\" spellcheck=\"false\"' }", $src);
         $this->assertStringContainsString("@json(\$posRuntime->route('managerVerify'))", $src);
         $this->assertStringNotContainsString('pin: pin', $src, 'the credential body comes from the runtime transport');
         // Online (layouts.app) gets the transport from the page itself; Edge (layouts.pos) already has it
