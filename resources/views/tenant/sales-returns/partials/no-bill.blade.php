@@ -342,7 +342,8 @@
             Swal.fire({
                 title: 'Manager approval',
                 html: 'This branch needs a manager to approve a return.<br>Refund: <strong>' + money(t) + '</strong>'
-                    + '<input id="nb-pin" type="password" inputmode="numeric" autocomplete="off" class="swal2-input" placeholder="Manager PIN">',
+                    // RETURN-PIN-KEYBOARD-1: full keyboard on a phone (a PIN may hold letters), no capital first letter.
+                    + '<input id="nb-pin" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" class="swal2-input" placeholder="Manager PIN">',
                 icon: 'warning', showCancelButton: true, confirmButtonText: 'Approve & post', focusConfirm: false,
                 // MANAGER-PIN-ENTER-1: Enter approves, like every manager code box.
                 didOpen: function () {

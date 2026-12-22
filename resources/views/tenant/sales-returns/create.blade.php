@@ -454,7 +454,9 @@
 
     @if($needsManagerApproval)
     /** The same verify endpoint the POS uses for cancellations, with its own action type. */
-    var RETURN_PIN_FIELD = { id: 'return-manager-pin', placeholder: 'Manager PIN', attrs: 'inputmode="numeric" autocomplete="off"' };
+    // RETURN-PIN-KEYBOARD-1 (23 Dec 2026): no inputmode="numeric" — a PIN may hold letters, and a phone showed only a
+    // number pad here, so a return could not be approved from a phone. The phone must not capitalise the first letter either.
+    var RETURN_PIN_FIELD = { id: 'return-manager-pin', placeholder: 'Manager PIN', attrs: 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' };
     function askManagerPin(form, refund) {
         Swal.fire({
             title: 'Manager approval',
